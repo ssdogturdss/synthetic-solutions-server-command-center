@@ -51,12 +51,13 @@ export default defineConfig({
       workspace: apiZodSrc,
       client: "zod",
       target: "generated",
-      schemas: { path: "generated/types", type: "typescript" },
-      mode: "split",
+      mode: "single",
+      indexFiles: false,
       clean: true,
       prettier: true,
       override: {
         zod: {
+          importPath: 'zod/v4',
           coerce: {
             query: ['boolean', 'number', 'string'],
             param: ['boolean', 'number', 'string'],

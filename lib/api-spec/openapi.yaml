@@ -3,20 +3,38 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: Synthetic Solutions Server Command Center API
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: auth
+    description: Authentication
+  - name: servers
+    description: Server management
+  - name: vms
+    description: Virtual machine management
+  - name: applications
+    description: Application deployment
+  - name: domains
+    description: Domain and DNS management
+  - name: jobs
+    description: Background jobs
+  - name: audit
+    description: Audit log
+  - name: backups
+    description: Backup management
+  - name: credentials
+    description: API key / credential manager
+
 paths:
   /healthz:
     get:
       operationId: healthCheck
       tags: [health]
       summary: Health check
-      description: Returns server health status
       responses:
         "200":
           description: Healthy
@@ -24,7 +42,767 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /ready:
+    get:
+      operationId: readyCheck
+      tags: [health]
+      summary: Readiness check
+      responses:
+        "200":
+          description: Ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadyStatus"
+        "503":
+          description: Not ready
+
+  # Auth
+  /auth/register:
+    post:
+      operationId: register
+      tags: [auth]
+      summary: Register a new user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterInput"
+      responses:
+        "201":
+          description: Registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "409":
+          description: Email already registered
+
+  /auth/login:
+    post:
+      operationId: login
+      tags: [auth]
+      summary: Login with email and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginInput"
+      responses:
+        "200":
+          description: Logged in
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "401":
+          description: Invalid credentials
+
+  /auth/refresh:
+    post:
+      operationId: refreshToken
+      tags: [auth]
+      summary: Refresh access token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshInput"
+      responses:
+        "200":
+          description: New tokens
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenPair"
+        "401":
+          description: Invalid refresh token
+
+  /auth/logout:
+    post:
+      operationId: logout
+      tags: [auth]
+      summary: Logout (revoke refresh token)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LogoutInput"
+      responses:
+        "200":
+          description: Logged out
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OkResponse"
+
+  /auth/me:
+    get:
+      operationId: getMe
+      tags: [auth]
+      summary: Get current user
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Current user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+
+  # Servers
+  /servers:
+    get:
+      operationId: listServers
+      tags: [servers]
+      summary: List servers
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: List of servers
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Server"
+    post:
+      operationId: createServer
+      tags: [servers]
+      summary: Create a server and generate enrollment code
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ServerInput"
+      responses:
+        "201":
+          description: Server created with enrollment code
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServerWithEnrollment"
+
+  /servers/enroll:
+    post:
+      operationId: enrollServer
+      tags: [servers]
+      summary: Pair a server using an enrollment code
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EnrollInput"
+      responses:
+        "200":
+          description: Server enrolled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnrollResponse"
+        "400":
+          description: Invalid or expired enrollment code
+
+  /servers/{serverId}:
+    get:
+      operationId: getServer
+      tags: [servers]
+      summary: Get a server
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+      responses:
+        "200":
+          description: Server
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Server"
+        "404":
+          description: Not found
+    delete:
+      operationId: deleteServer
+      tags: [servers]
+      summary: Delete a server
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+      responses:
+        "204":
+          description: Deleted
+
+  # VMs
+  /servers/{serverId}/vms:
+    get:
+      operationId: listVms
+      tags: [vms]
+      summary: List VMs on a server
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+      responses:
+        "200":
+          description: VMs
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Vm"
+    post:
+      operationId: createVm
+      tags: [vms]
+      summary: Create a VM
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VmInput"
+      responses:
+        "201":
+          description: VM creation job queued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VmWithJob"
+
+  /servers/{serverId}/vms/{id}:
+    get:
+      operationId: getVm
+      tags: [vms]
+      summary: Get a VM
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+        - $ref: "#/components/parameters/resourceId"
+      responses:
+        "200":
+          description: VM
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Vm"
+        "404":
+          description: Not found
+    delete:
+      operationId: deleteVm
+      tags: [vms]
+      summary: Delete a VM
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+        - $ref: "#/components/parameters/resourceId"
+      responses:
+        "204":
+          description: Deleted
+
+  /servers/{serverId}/vms/{id}/{action}:
+    post:
+      operationId: vmAction
+      tags: [vms]
+      summary: Perform an action on a VM (start/stop/restart/delete)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+        - $ref: "#/components/parameters/resourceId"
+        - name: action
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [start, stop, restart, delete]
+      responses:
+        "200":
+          description: Action executed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OkResponse"
+
+  # Applications
+  /servers/{serverId}/applications:
+    get:
+      operationId: listApplications
+      tags: [applications]
+      summary: List applications on a server
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+      responses:
+        "200":
+          description: Applications
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Application"
+    post:
+      operationId: createApplication
+      tags: [applications]
+      summary: Deploy an application
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApplicationInput"
+      responses:
+        "201":
+          description: Deployment queued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApplicationWithJob"
+
+  /servers/{serverId}/applications/{id}:
+    get:
+      operationId: getApplication
+      tags: [applications]
+      summary: Get an application
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+        - $ref: "#/components/parameters/resourceId"
+      responses:
+        "200":
+          description: Application
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Application"
+        "404":
+          description: Not found
+    delete:
+      operationId: deleteApplication
+      tags: [applications]
+      summary: Delete an application
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+        - $ref: "#/components/parameters/resourceId"
+      responses:
+        "204":
+          description: Deleted
+
+  /servers/{serverId}/applications/{id}/deployments:
+    get:
+      operationId: listDeployments
+      tags: [applications]
+      summary: List deployments for an application
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+        - $ref: "#/components/parameters/resourceId"
+      responses:
+        "200":
+          description: Deployments
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Deployment"
+
+  /servers/{serverId}/applications/{id}/{action}:
+    post:
+      operationId: applicationAction
+      tags: [applications]
+      summary: Perform an action on an application (start/stop/restart/redeploy)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+        - $ref: "#/components/parameters/resourceId"
+        - name: action
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [start, stop, restart, redeploy]
+      responses:
+        "200":
+          description: Action executed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OkResponse"
+
+  # Domains
+  /servers/{serverId}/domains:
+    get:
+      operationId: listDomains
+      tags: [domains]
+      summary: List domains
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+      responses:
+        "200":
+          description: Domains
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Domain"
+    post:
+      operationId: createDomain
+      tags: [domains]
+      summary: Add a domain
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DomainInput"
+      responses:
+        "201":
+          description: Domain added
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Domain"
+
+  /servers/{serverId}/domains/{id}/records:
+    get:
+      operationId: listDnsRecords
+      tags: [domains]
+      summary: List DNS records for a domain
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+        - $ref: "#/components/parameters/resourceId"
+      responses:
+        "200":
+          description: DNS records
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/DnsRecord"
+    post:
+      operationId: createDnsRecord
+      tags: [domains]
+      summary: Add a DNS record
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+        - $ref: "#/components/parameters/resourceId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DnsRecordInput"
+      responses:
+        "201":
+          description: Record added
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DnsRecord"
+
+  /servers/{serverId}/domains/{id}/records/{recordId}:
+    delete:
+      operationId: deleteDnsRecord
+      tags: [domains]
+      summary: Delete a DNS record
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+        - $ref: "#/components/parameters/resourceId"
+        - name: recordId
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Deleted
+
+  /servers/{serverId}/nginx-rules:
+    get:
+      operationId: listNginxRules
+      tags: [domains]
+      summary: List NGINX reverse proxy rules
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+      responses:
+        "200":
+          description: NGINX rules
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/NginxRule"
+    post:
+      operationId: createNginxRule
+      tags: [domains]
+      summary: Create an NGINX reverse proxy rule
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NginxRuleInput"
+      responses:
+        "201":
+          description: Rule created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NginxRule"
+
+  /servers/{serverId}/nginx-rules/{id}:
+    delete:
+      operationId: deleteNginxRule
+      tags: [domains]
+      summary: Delete an NGINX rule
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+        - $ref: "#/components/parameters/resourceId"
+      responses:
+        "204":
+          description: Deleted
+
+  # Jobs
+  /servers/{serverId}/jobs:
+    get:
+      operationId: listJobs
+      tags: [jobs]
+      summary: List background jobs for a server
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+      responses:
+        "200":
+          description: Jobs
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/BackgroundJob"
+
+  /servers/{serverId}/jobs/{id}:
+    get:
+      operationId: getJob
+      tags: [jobs]
+      summary: Get a background job
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+        - $ref: "#/components/parameters/resourceId"
+      responses:
+        "200":
+          description: Job
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackgroundJob"
+        "404":
+          description: Not found
+
+  # Audit
+  /audit:
+    get:
+      operationId: listAuditEvents
+      tags: [audit]
+      summary: List audit events
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 100
+        - name: serverId
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Audit events
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AuditEvent"
+
+  # Backups
+  /servers/{serverId}/backups:
+    get:
+      operationId: listBackups
+      tags: [backups]
+      summary: List backups for a server
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+      responses:
+        "200":
+          description: Backups
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Backup"
+    post:
+      operationId: createBackup
+      tags: [backups]
+      summary: Trigger a backup
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/serverId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BackupInput"
+      responses:
+        "201":
+          description: Backup job queued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupWithJob"
+
+  # Credentials
+  /credentials:
+    get:
+      operationId: listCredentials
+      tags: [credentials]
+      summary: List stored credentials (values masked)
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Credentials
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Credential"
+    post:
+      operationId: createCredential
+      tags: [credentials]
+      summary: Store a new credential
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CredentialInput"
+      responses:
+        "201":
+          description: Credential stored
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Credential"
+
+  /credentials/{id}:
+    delete:
+      operationId: deleteCredential
+      tags: [credentials]
+      summary: Delete a credential
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/resourceId"
+      responses:
+        "204":
+          description: Deleted
+
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    serverId:
+      name: serverId
+      in: path
+      required: true
+      schema:
+        type: integer
+    resourceId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+
   schemas:
     HealthStatus:
       type: object
@@ -34,3 +812,731 @@ components:
       required:
         - status
 
+    ReadyStatus:
+      type: object
+      properties:
+        status:
+          type: string
+        db:
+          type: string
+        redis:
+          type: string
+      required:
+        - status
+
+    OkResponse:
+      type: object
+      properties:
+        ok:
+          type: boolean
+      required:
+        - ok
+
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+        email:
+          type: string
+        username:
+          type: string
+        role:
+          type: string
+          enum: [OWNER, ADMIN, OPERATOR, VIEWER]
+        displayName:
+          type: ["string", "null"]
+      required:
+        - id
+        - email
+        - username
+        - role
+
+    RegisterInput:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        username:
+          type: string
+          minLength: 3
+        password:
+          type: string
+          minLength: 8
+        displayName:
+          type: string
+      required:
+        - email
+        - username
+        - password
+
+    LoginInput:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+      required:
+        - email
+        - password
+
+    RefreshInput:
+      type: object
+      properties:
+        refreshToken:
+          type: string
+      required:
+        - refreshToken
+
+    LogoutInput:
+      type: object
+      properties:
+        refreshToken:
+          type: string
+
+    AuthResponse:
+      type: object
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        user:
+          $ref: "#/components/schemas/User"
+      required:
+        - accessToken
+        - refreshToken
+        - user
+
+    TokenPair:
+      type: object
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+      required:
+        - accessToken
+        - refreshToken
+
+    Server:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        host:
+          type: string
+        port:
+          type: integer
+        status:
+          type: string
+          enum: [PENDING, ONLINE, OFFLINE, ERROR]
+        capabilities:
+          type: ["object", "null"]
+        osInfo:
+          type: ["string", "null"]
+        lastSeenAt:
+          type: ["string", "null"]
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - name
+        - host
+        - port
+        - status
+        - createdAt
+
+    ServerInput:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+        host:
+          type: string
+          minLength: 1
+        port:
+          type: integer
+          default: 7777
+      required:
+        - name
+        - host
+
+    ServerWithEnrollment:
+      type: object
+      properties:
+        server:
+          $ref: "#/components/schemas/Server"
+        enrollmentCode:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+      required:
+        - server
+        - enrollmentCode
+        - expiresAt
+
+    EnrollInput:
+      type: object
+      properties:
+        code:
+          type: string
+          minLength: 6
+          maxLength: 6
+        serverName:
+          type: string
+        capabilities:
+          type: object
+        osInfo:
+          type: string
+      required:
+        - code
+
+    EnrollResponse:
+      type: object
+      properties:
+        agentToken:
+          type: string
+        serverId:
+          type: integer
+      required:
+        - agentToken
+        - serverId
+
+    Vm:
+      type: object
+      properties:
+        id:
+          type: integer
+        serverId:
+          type: integer
+        name:
+          type: string
+        status:
+          type: string
+          enum: [CREATING, RUNNING, STOPPED, PAUSED, CRASHED, DELETING, UNKNOWN]
+        cpuCount:
+          type: integer
+        ramMb:
+          type: integer
+        diskGb:
+          type: integer
+        network:
+          type: string
+        os:
+          type: ["string", "null"]
+        osVersion:
+          type: ["string", "null"]
+        autostart:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - serverId
+        - name
+        - status
+        - cpuCount
+        - ramMb
+        - diskGb
+        - network
+        - autostart
+        - createdAt
+        - updatedAt
+
+    VmInput:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+        os:
+          type: string
+        osVersion:
+          type: string
+        cpuCount:
+          type: integer
+          default: 2
+        ramMb:
+          type: integer
+          default: 2048
+        diskGb:
+          type: integer
+          default: 40
+        network:
+          type: string
+          default: default
+        autostart:
+          type: boolean
+          default: false
+      required:
+        - name
+
+    VmWithJob:
+      type: object
+      properties:
+        vm:
+          $ref: "#/components/schemas/Vm"
+        jobId:
+          type: integer
+      required:
+        - vm
+        - jobId
+
+    Application:
+      type: object
+      properties:
+        id:
+          type: integer
+        serverId:
+          type: integer
+        name:
+          type: string
+        domain:
+          type: ["string", "null"]
+        status:
+          type: string
+          enum: [DEPLOYING, RUNNING, STOPPED, FAILED, BUILDING]
+        deploymentType:
+          type: string
+        source:
+          type: ["object", "null"]
+        containerName:
+          type: ["string", "null"]
+        internalPort:
+          type: ["integer", "null"]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - serverId
+        - name
+        - status
+        - deploymentType
+        - createdAt
+        - updatedAt
+
+    ApplicationInput:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+        source:
+          type: object
+          properties:
+            type:
+              type: string
+              enum: [github, git, zip, docker, compose]
+            url:
+              type: string
+            repo:
+              type: string
+            branch:
+              type: string
+            image:
+              type: string
+          required:
+            - type
+        deploymentType:
+          type: string
+          enum: [docker, docker-compose, nodejs, python, static, nextjs, react]
+          default: docker
+        domain:
+          type: string
+        enableSsl:
+          type: boolean
+          default: false
+        internalPort:
+          type: integer
+      required:
+        - name
+        - source
+
+    ApplicationWithJob:
+      type: object
+      properties:
+        application:
+          $ref: "#/components/schemas/Application"
+        deployment:
+          $ref: "#/components/schemas/Deployment"
+        jobId:
+          type: integer
+      required:
+        - application
+        - deployment
+        - jobId
+
+    Deployment:
+      type: object
+      properties:
+        id:
+          type: integer
+        applicationId:
+          type: integer
+        serverId:
+          type: integer
+        status:
+          type: string
+          enum: [QUEUED, CLONING, BUILDING, STARTING, CONFIGURING, HEALTH_CHECK, SUCCESS, FAILED, ROLLED_BACK]
+        commitSha:
+          type: ["string", "null"]
+        log:
+          type: ["string", "null"]
+        startedAt:
+          type: ["string", "null"]
+          format: date-time
+        completedAt:
+          type: ["string", "null"]
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - applicationId
+        - serverId
+        - status
+        - createdAt
+
+    Domain:
+      type: object
+      properties:
+        id:
+          type: integer
+        serverId:
+          type: integer
+        name:
+          type: string
+        dnsProvider:
+          type: ["string", "null"]
+        sslStatus:
+          type: string
+          enum: [NONE, PENDING, ACTIVE, EXPIRED, FAILED]
+        sslExpiresAt:
+          type: ["string", "null"]
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - serverId
+        - name
+        - sslStatus
+        - createdAt
+
+    DomainInput:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+        dnsProvider:
+          type: string
+      required:
+        - name
+
+    DnsRecord:
+      type: object
+      properties:
+        id:
+          type: integer
+        domainId:
+          type: integer
+        type:
+          type: string
+          enum: [A, AAAA, CNAME, TXT, MX, NS, SRV]
+        name:
+          type: string
+        value:
+          type: string
+        ttl:
+          type: integer
+        priority:
+          type: ["integer", "null"]
+        createdAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - domainId
+        - type
+        - name
+        - value
+        - ttl
+        - createdAt
+
+    DnsRecordInput:
+      type: object
+      properties:
+        type:
+          type: string
+          enum: [A, AAAA, CNAME, TXT, MX, NS, SRV]
+        name:
+          type: string
+          minLength: 1
+        value:
+          type: string
+          minLength: 1
+        ttl:
+          type: integer
+          default: 3600
+        priority:
+          type: integer
+      required:
+        - type
+        - name
+        - value
+
+    NginxRule:
+      type: object
+      properties:
+        id:
+          type: integer
+        serverId:
+          type: integer
+        applicationId:
+          type: ["integer", "null"]
+        domain:
+          type: string
+        target:
+          type: string
+        sslEnabled:
+          type: integer
+        isActive:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - serverId
+        - domain
+        - target
+        - sslEnabled
+        - isActive
+        - createdAt
+        - updatedAt
+
+    NginxRuleInput:
+      type: object
+      properties:
+        domain:
+          type: string
+          minLength: 1
+        target:
+          type: string
+          minLength: 1
+        sslEnabled:
+          type: boolean
+          default: false
+        applicationId:
+          type: integer
+      required:
+        - domain
+        - target
+
+    BackgroundJob:
+      type: object
+      properties:
+        id:
+          type: integer
+        type:
+          type: string
+        serverId:
+          type: integer
+        status:
+          type: string
+          enum: [QUEUED, RUNNING, SUCCESS, FAILED, CANCELLED]
+        progress:
+          type: integer
+        currentStep:
+          type: ["string", "null"]
+        error:
+          type: ["string", "null"]
+        startedAt:
+          type: ["string", "null"]
+          format: date-time
+        completedAt:
+          type: ["string", "null"]
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - type
+        - serverId
+        - status
+        - progress
+        - createdAt
+
+    AuditEvent:
+      type: object
+      properties:
+        id:
+          type: integer
+        userId:
+          type: ["integer", "null"]
+        serverId:
+          type: ["integer", "null"]
+        action:
+          type: string
+        targetType:
+          type: ["string", "null"]
+        targetId:
+          type: ["string", "null"]
+        result:
+          type: string
+        ipAddress:
+          type: ["string", "null"]
+        operationId:
+          type: ["string", "null"]
+        createdAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - action
+        - result
+        - createdAt
+
+    Backup:
+      type: object
+      properties:
+        id:
+          type: integer
+        serverId:
+          type: integer
+        name:
+          type: string
+        type:
+          type: string
+          enum: [application, docker_volume, postgres, vm_snapshot, nginx_config, full]
+        status:
+          type: string
+          enum: [PENDING, RUNNING, SUCCESS, FAILED, VERIFYING]
+        sizeBytes:
+          type: ["integer", "null"]
+        destination:
+          type: ["string", "null"]
+        destinationType:
+          type: string
+          enum: [local, s3, external]
+        targetId:
+          type: ["string", "null"]
+        completedAt:
+          type: ["string", "null"]
+          format: date-time
+        verifiedAt:
+          type: ["string", "null"]
+          format: date-time
+        error:
+          type: ["string", "null"]
+        createdAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - serverId
+        - name
+        - type
+        - status
+        - destinationType
+        - createdAt
+
+    BackupInput:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+        type:
+          type: string
+          enum: [application, docker_volume, postgres, vm_snapshot, nginx_config, full]
+        destinationType:
+          type: string
+          enum: [local, s3, external]
+          default: local
+        destination:
+          type: string
+        targetId:
+          type: string
+      required:
+        - name
+        - type
+
+    BackupWithJob:
+      type: object
+      properties:
+        backup:
+          $ref: "#/components/schemas/Backup"
+        jobId:
+          type: integer
+      required:
+        - backup
+        - jobId
+
+    Credential:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        service:
+          type: string
+        serverId:
+          type: ["integer", "null"]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - name
+        - service
+        - createdAt
+        - updatedAt
+
+    CredentialInput:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+        service:
+          type: string
+          minLength: 1
+        value:
+          type: string
+          minLength: 1
+        serverId:
+          type: integer
+      required:
+        - name
+        - service
+        - value

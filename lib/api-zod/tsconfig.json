@@ -5,7 +5,13 @@
     "declarationMap": true,
     "emitDeclarationOnly": true,
     "outDir": "dist",
-    "rootDir": "src"
+    "rootDir": "src",
+    "baseUrl": ".",
+    "paths": {
+      "zod": ["node_modules/zod/v4/index"],
+      "zod/v4": ["node_modules/zod/v4/index"],
+      "zod/*": ["node_modules/zod/*"]
+    }
   },
   "include": ["src"]
 }
