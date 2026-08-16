@@ -1,0 +1,858 @@
+# Build: Synthetic Solutions Server Command Center
+
+Create a production-ready mobile-first application called Synthetic Solutions Server Command Center.
+
+The application is a secure mobile control panel that allows the user to control a physical computer running Ubuntu Server 20.04 from an iPhone or Android phone.
+
+The Ubuntu machine is the actual infrastructure server. The mobile application is the remote management/control interface.
+
+IMPORTANT: This must use real infrastructure and real commands. Do not create simulated servers, fake VM creation, fake deployment statuses, fake terminal output, or mock infrastructure.
+
+---
+
+## 1. CORE ARCHITECTURE
+
+Build:
+
+text                  iPhone / Android                        │                  HTTPS / WebSocket                        │               ┌────────▼────────┐               │ Mobile Control  │               │      App        │               └────────┬────────┘                        │                  Secure API                        │               ┌────────▼────────┐               │ Ubuntu Server   │               │    20.04        │               └────────┬────────┘                        │         ┌──────────────┼──────────────┐         │              │              │       Docker          KVM           Linux      Containers       VMs          Services         │              │              │      Apps/sites      VMs         NGINX/DNS/etc. 
+
+The mobile application must communicate with a backend API running on the Ubuntu server.
+
+Use:
+
+- Mobile frontend: React Native + Expo
+- Web/PWA compatibility where practical
+- TypeScript
+- Node.js
+- Fastify
+- PostgreSQL
+- Redis
+- WebSockets
+- Docker
+- NGINX
+- JWT authentication
+- WebAuthn/passkeys where supported
+- SSH support
+- REST API
+- WebSocket terminal
+- Monaco Editor for configuration/code editing
+
+---
+
+# 2. UBUNTU SERVER AGENT
+
+Create a lightweight Server Agent that runs directly on Ubuntu 20.04.
+
+The agent should provide a controlled API between the mobile app and the operating system.
+
+The agent must be able to:
+
+- Execute approved Linux commands
+- Read system information
+- Monitor CPU
+- Monitor RAM
+- Monitor disk
+- Monitor network
+- Monitor temperatures when available
+- List processes
+- Start processes
+- Stop processes
+- Restart services
+- Read logs
+- Manage Docker
+- Manage Docker containers
+- Manage Docker images
+- Manage Docker volumes
+- Manage Docker networks
+- Manage KVM/libvirt
+- Create virtual machines
+- Start VMs
+- Stop VMs
+- Restart VMs
+- Delete VMs
+- Inspect VM status
+- Manage storage
+- Manage users
+- Manage SSH keys
+- Manage NGINX
+- Manage domains
+- Manage SSL certificates
+- Manage firewall rules
+- Manage application deployments
+- Manage backups
+
+Do NOT expose unrestricted root shell access to the internet.
+
+Use a privileged helper/service with strict authorization and command allowlisting.
+
+---
+
+# 3. MOBILE DASHBOARD
+
+Create a polished mobile dashboard.
+
+Home screen:
+
+text SYNTHETIC SOLUTIONS SERVER COMMAND CENTER  ● SERVER ONLINE  CPU       23% RAM       41% DISK      38% NETWORK   ↑ 4.2 MB/s           ↓ 18.7 MB/s  [ VMs ]  3 Running 1 Stopped  [ APPLICATIONS ]  8 Running 2 Stopped  [ DOCKER ]  12 Containers  [ SERVER ]  Ubuntu 20.04 Kernel Uptime IP Address  [ TERMINAL ]  [ DEPLOY ]  [ VIRTUAL MACHINES ]  [ DOMAINS ]  [ LOGS ] 
+
+Use real-time updates through WebSockets.
+
+---
+
+# 4. VIRTUAL MACHINE MANAGER
+
+Create a complete VM management interface.
+
+Use KVM/QEMU + libvirt on Ubuntu.
+
+VM creation screen:
+
+text CREATE VIRTUAL MACHINE  Name: [ my-vm ]  Operating System: [ Ubuntu ]  Version: [ 24.04 ]  CPU: [ 2 ]  RAM: [ 4096 MB ]  Storage: [ 40 GB ]  Network: [ NAT ▼ ]  ISO: [ Ubuntu ISO ▼ ]  [ CREATE VM ] 
+
+The application must actually execute the required libvirt/KVM operations.
+
+VM dashboard:
+
+text VM NAME        STATUS      CPU     RAM  web-server     ● RUNNING   21%     2GB database       ● RUNNING   14%     4GB dev-server     ○ STOPPED   --      --  [ START ] [ STOP ] [ RESTART ] [ CONSOLE ] [ DETAILS ] [ DELETE ] 
+
+Add:
+
+- VM console
+- VM resource monitoring
+- CPU allocation
+- RAM allocation
+- Disk allocation
+- Network configuration
+- Snapshots
+- Clone VM
+- Export VM
+- Delete VM
+- Start/stop/restart
+- Autostart
+- Logs
+
+Require confirmation before destructive operations.
+
+---
+
+# 5. APPLICATION HOSTING
+
+Create an application deployment system.
+
+The user should be able to deploy applications directly from the phone.
+
+Support:
+
+- GitHub repositories
+- Git repositories
+- ZIP uploads
+- Docker images
+- Docker Compose
+- Node.js applications
+- Python applications
+- Static websites
+- Next.js
+- React
+- Express
+- Fastify
+- PHP where configured
+
+Deployment flow:
+
+text NEW APPLICATION  Application Name [ My App ]  Source [ GitHub ▼ ]  Repository [ user/repository ]  Branch [ main ]  Deployment Type [ Docker ▼ ]  Domain [ myapp.example.com ]  HTTPS [x] Enable SSL  [ DEPLOY ] 
+
+The backend should:
+
+1. Clone repository
+2. Validate project
+3. Build application
+4. Build Docker image when applicable
+5. Start container/service
+6. Configure networking
+7. Configure reverse proxy
+8. Configure domain
+9. Request SSL certificate
+10. Health-check application
+11. Report actual deployment status
+
+Never claim deployment succeeded unless the server confirms it.
+
+---
+
+# 6. DOMAIN MANAGEMENT
+
+Create a domain management section.
+
+Allow the user to configure:
+
+- Domains
+- Subdomains
+- DNS records
+- A records
+- AAAA records
+- CNAME
+- TXT
+- MX
+- Nameserver information
+- Reverse proxy routes
+- SSL certificates
+
+Example:
+
+text DOMAIN  example.com  DNS  A example.com → SERVER IP  CNAME www → example.com  [ ADD RECORD ]  SSL ● ACTIVE  Expires: 2027-01-12  [ RENEW ] 
+
+Support external DNS providers through APIs where credentials are supplied.
+
+Do not pretend to be a registrar unless an actual registrar API is connected.
+
+---
+
+# 7. NGINX / REVERSE PROXY
+
+Build a visual reverse-proxy manager.
+
+Example:
+
+text APPLICATION My App  DOMAIN app.example.com  TARGET 127.0.0.1:3000  SSL [x]  [ SAVE & APPLY ] 
+
+Generate valid NGINX configuration.
+
+Validate configuration before reloading NGINX.
+
+Never overwrite existing configurations blindly.
+
+Create automatic backups before configuration changes.
+
+---
+
+# 8. DOCKER MANAGEMENT
+
+Create a Docker control center.
+
+Show:
+
+- Containers
+- Images
+- Volumes
+- Networks
+- CPU
+- RAM
+- Ports
+- Logs
+- Status
+
+Actions:
+
+- Start
+- Stop
+- Restart
+- Remove
+- Inspect
+- Logs
+- Exec
+- Pull image
+- Build image
+- Deploy Compose project
+
+Add Docker Compose deployment from GitHub.
+
+---
+
+# 9. MOBILE TERMINAL
+
+Create a real terminal interface.
+
+Use WebSockets for an interactive terminal.
+
+The interface should resemble:
+
+text root@server:~#  $ docker ps  $ systemctl status nginx  $ df -h  $ free -h 
+
+Support:
+
+- Command history
+- Copy
+- Paste
+- Clear
+- Search output
+- Resize terminal
+- Streaming output
+
+Security requirements:
+
+- Authentication
+- Authorization
+- Session expiration
+- Audit logging
+- Rate limiting
+- IP restrictions where configured
+
+Do not expose SSH credentials or private keys to the frontend.
+
+---
+
+# 10. FILE MANAGER
+
+Create a server file manager.
+
+Features:
+
+- Browse directories
+- Create directory
+- Upload
+- Download
+- Rename
+- Delete
+- Move
+- Copy
+- Edit text files
+- Monaco Editor
+- File permissions
+- Search
+
+Protect system directories from accidental modification.
+
+Require confirmation for destructive operations.
+
+---
+
+# 11. SERVER MONITORING
+
+Create real monitoring using Linux system metrics.
+
+Display:
+
+CPU:
+
+- Total usage
+- Per-core usage
+- Load average
+
+Memory:
+
+- Total
+- Used
+- Available
+- Swap
+
+Storage:
+
+- Disk capacity
+- Used
+- Available
+- Mount points
+
+Network:
+
+- Interfaces
+- IP addresses
+- RX
+- TX
+
+Processes:
+
+- PID
+- CPU
+- RAM
+- Command
+- User
+
+Services:
+
+text nginx        ● running docker       ● running postgresql   ● running ssh          ● running 
+
+Allow:
+
+- Start
+- Stop
+- Restart
+
+---
+
+# 12. LOG VIEWER
+
+Create centralized server logs.
+
+Support:
+
+- system logs
+- Docker logs
+- NGINX logs
+- application logs
+- deployment logs
+- VM logs
+
+Provide:
+
+- Live streaming
+- Search
+- Filtering
+- Timestamp
+- Severity
+- Download/export
+
+---
+
+# 13. BACKUP SYSTEM
+
+Create automated backup management.
+
+Support:
+
+- Application backups
+- Docker volumes
+- PostgreSQL
+- VM snapshots
+- Configuration backups
+- NGINX configurations
+
+Allow destinations such as:
+
+- Local disk
+- External storage
+- S3-compatible storage
+- GitHub for configuration/code backups where appropriate
+
+Show:
+
+text BACKUPS  Daily Server Backup ● SUCCESS  Last backup: Today 03:00  Size: 18.4 GB  [ BACKUP NOW ] [ RESTORE ] 
+
+Never report a backup as successful until verification completes.
+
+---
+
+# 14. GITHUB INTEGRATION
+
+Allow the user to connect GitHub.
+
+Features:
+
+- OAuth
+- Repository browser
+- Branch selection
+- Deploy repository
+- Deployment history
+- Webhooks
+- Automatic deployment
+- Rollback
+
+Example:
+
+text GitHub  Connected ✓  Repositories  my-app server-api website ai-dashboard  [ DEPLOY ] 
+
+Store OAuth credentials securely.
+
+Never place GitHub secrets in mobile application code.
+
+---
+
+# 15. SECURITY
+
+Security is extremely important.
+
+Implement:
+
+- TLS/HTTPS
+- JWT access tokens
+- Refresh tokens
+- Passkeys/WebAuthn where possible
+- Secure password hashing
+- Rate limiting
+- CSRF protection where applicable
+- CORS restrictions
+- Input validation
+- Command authorization
+- Audit logging
+- Session management
+- Automatic logout
+- API key rotation
+- Encrypted secrets
+- Firewall integration
+
+Create roles:
+
+text OWNER ADMIN OPERATOR VIEWER 
+
+Only OWNER/ADMIN can perform destructive infrastructure operations.
+
+---
+
+# 16. API KEY / SECRET MANAGER
+
+Create a secure credentials section.
+
+Support credentials for:
+
+- GitHub
+- DNS providers
+- Cloud providers
+- S3
+- OpenAI
+- Anthropic
+- xAI
+- Google
+- Other API services
+
+Never expose secret values after initial creation.
+
+Display:
+
+text GitHub API ••••••••••••  Created: Aug 16 2026  [ ROTATE ] [ DELETE ] 
+
+---
+
+# 17. AI SERVER ASSISTANT
+
+Add an optional AI infrastructure assistant.
+
+The user can type:
+
+> "Create a VM with 4 GB RAM and 2 CPUs for my web server."
+
+The AI should NOT directly execute arbitrary actions.
+
+Instead:
+
+1. Interpret request
+2. Determine required operations
+3. Generate an execution plan
+4. Display plan
+5. Ask for confirmation when required
+6. Execute approved operations
+7. Verify results
+8. Report actual outcome
+
+Example:
+
+text PLAN  Create VM: web-server  CPU: 2  RAM: 4096 MB  Disk: 40 GB  Network: default  Actions: ✓ Create storage ✓ Create VM ✓ Attach network ✓ Start VM  [ APPROVE & EXECUTE ] 
+
+For destructive commands:
+
+text ⚠ DESTRUCTIVE ACTION  Delete VM "database-prod"?  This cannot be undone unless a backup/snapshot exists.  [ CANCEL ] [ CONFIRM DELETE ] 
+
+The AI must never fabricate command results.
+
+---
+
+# 18. INFRASTRUCTURE WIZARD
+
+Create a guided setup wizard for the Ubuntu server.
+
+First connection:
+
+text CONNECT SERVER  Server Address [ 192.168.1.100 ]  Port [ 443 ]  Authentication  [ Connect ]  Status: Checking server... 
+
+The wizard should detect:
+
+- Ubuntu version
+- CPU
+- RAM
+- Disk
+- Docker
+- KVM
+- libvirt
+- NGINX
+- PostgreSQL
+- Node.js
+- Python
+- Git
+- Firewall
+- Public/private IP
+
+Then show:
+
+text SERVER READY  Ubuntu 20.04 CPU: 8 cores RAM: 16 GB Disk: 1 TB  Docker       ✓ KVM          ✓ libvirt      ✓ NGINX        ✓ Git          ✓  [ OPEN DASHBOARD ] 
+
+---
+
+# 19. NETWORKING
+
+Support:
+
+- LAN access
+- Public server access
+- Static IP
+- DHCP
+- Port forwarding awareness
+- Firewall configuration
+- Reverse proxy
+- DNS
+- HTTPS
+
+Clearly distinguish:
+
+text PRIVATE IP 192.168.x.x  PUBLIC IP x.x.x.x 
+
+Explain when router port forwarding or a VPN is required.
+
+Support secure remote connectivity such as WireGuard/Tailscale where appropriate rather than encouraging unnecessary exposure of management ports.
+
+---
+
+# 20. DATABASE
+
+Use PostgreSQL for:
+
+- Users
+- Sessions
+- Servers
+- VMs
+- Applications
+- Deployments
+- Domains
+- DNS records
+- Credentials metadata
+- Audit events
+- Backups
+- Settings
+
+Use Prisma ORM.
+
+Redis can be used for:
+
+- Sessions
+- queues
+- WebSocket state
+- deployment jobs
+- background tasks
+
+---
+
+# 21. BACKGROUND JOB SYSTEM
+
+Infrastructure operations must not block HTTP requests.
+
+Create jobs for:
+
+- VM creation
+- VM deletion
+- application deployment
+- Docker builds
+- backups
+- SSL issuance
+- DNS updates
+- GitHub deployments
+
+Show live progress:
+
+text DEPLOYING  [████████████░░░░] 78%  Cloning repository ✓ Installing dependencies ✓ Building image ✓ Starting container ✓ Health check... 
+
+Only mark complete after verification.
+
+---
+
+# 22. AUDIT LOG
+
+Record every important action.
+
+Example:
+
+text AUDIT LOG  14:22 User created VM "web01"  14:26 User deployed "my-app"  14:29 NGINX configuration changed  14:31 SSL certificate issued 
+
+Include:
+
+- user
+- timestamp
+- action
+- target
+- result
+- IP
+- operation ID
+
+---
+
+# 23. UI DESIGN
+
+Make the interface feel like a serious mobile infrastructure control center.
+
+Style:
+
+- Dark professional interface
+- Clean cards
+- Real-time status indicators
+- Terminal-inspired details
+- Responsive layout
+- Large touch targets
+- Bottom navigation
+
+Navigation:
+
+text HOME SERVERS VMs APPS DOCKER TERMINAL DOMAINS FILES LOGS BACKUPS SETTINGS 
+
+Use a consistent design system.
+
+Avoid unnecessary animations.
+
+Prioritize fast access to common server operations.
+
+---
+
+# 24. SERVER CONNECTION ARCHITECTURE
+
+Do not require the mobile app to directly run privileged commands.
+
+Use:
+
+text Mobile App      ↓ HTTPS      ↓ API Gateway      ↓ Authentication      ↓ Authorization      ↓ Job Queue      ↓ Server Agent      ↓ Linux / Docker / KVM / NGINX 
+
+The server agent should run as a hardened system service.
+
+Use least privilege wherever possible.
+
+Only elevate privileges for specific operations that actually require them.
+
+---
+
+# 25. REAL INFRASTRUCTURE REQUIREMENT
+
+This project must NEVER use fake infrastructure.
+
+Do not create:
+
+- fake VM lists
+- fake CPU statistics
+- fake deployment logs
+- fake Docker containers
+- fake terminal output
+- simulated cloud resources
+
+Every infrastructure status shown in the application must come from the actual Ubuntu server.
+
+If an operation fails, show the real error and make it understandable.
+
+Example:
+
+text VM CREATION FAILED  libvirt could not create the virtual machine.  Error: [actual server error]  Suggested action: Check available storage and KVM support.  [ VIEW LOG ] 
+
+---
+
+# 26. INSTALLATION SCRIPT
+
+Generate a real installation/bootstrap script for Ubuntu 20.04 that installs and configures:
+
+- Server Agent
+- Node.js
+- Docker
+- libvirt
+- QEMU/KVM
+- NGINX
+- PostgreSQL
+- Redis
+- Git
+- required system packages
+- systemd service
+- firewall rules
+
+Do not blindly overwrite existing server configuration.
+
+The installer must:
+
+1. Detect existing software
+2. Preserve existing configuration
+3. Back up configuration before modifying it
+4. Install missing dependencies
+5. Configure services
+6. Start services
+7. Test services
+8. Report failures
+9. Generate secure enrollment credentials
+
+---
+
+# 27. SERVER ENROLLMENT
+
+Instead of asking the user to enter a permanent root password into the mobile app, create an enrollment mechanism.
+
+Example:
+
+text SERVER ENROLLMENT  Run this command on Ubuntu:  sudo synthetic-agent enroll  Enrollment code: 847291  Expires in: 10 minutes 
+
+The mobile app enters the code.
+
+After successful enrollment:
+
+text SERVER CONNECTED ✓  Ubuntu 20.04 Server: My Home Server 
+
+Rotate enrollment credentials after use.
+
+---
+
+# 28. DEVELOPMENT REQUIREMENTS
+
+Create the entire project with:
+
+- TypeScript
+- strict typing
+- environment variables
+- Prisma migrations
+- API validation
+- error handling
+- structured logging
+- automated tests
+- Docker development environment
+- production Dockerfiles
+- CI/CD
+- GitHub Actions
+- database migrations
+- health endpoints
+- readiness endpoints
+- graceful shutdown
+
+Generate:
+
+text /apps/mobile /apps/web /apps/api /apps/server-agent /packages/shared /packages/ui /packages/types /packages/config /infrastructure /scripts /docs 
+
+---
+
+# 29. DOCUMENTATION
+
+Generate complete documentation:
+
+- Architecture
+- Installation
+- Ubuntu setup
+- Server enrollment
+- Mobile setup
+- Security model
+- VM creation
+- Docker management
+- Application deployment
+- Domain configuration
+- SSL
+- Backups
+- Troubleshooting
+- API documentation
+- Environment variables
+- Production deployment
+- Disaster recovery
+
+---
+
+# 30. FINAL ACCEPTANCE TEST
+
+Before declaring the application complete, test against a real Ubuntu 20.04 machine.
+
+Verify:
+
+1. Mobile app connects to server
+2. Authentication works
+3. Server metrics are real
+4. Terminal works
+5. Docker containers appear
+6. Docker start/stop works
+7. KVM availability is detected
+8. A real VM can be created
+9. VM can start
+10. VM can stop
+11. Application can be deployed
+12. NGINX configuration works
+13. Domain routing works when DNS is configured
+14. SSL can be provisioned
+15. Logs stream correctly
+16. Backups actually run
+17. Failed operations show real errors
+18. Audit logs record operations
+19. Reboot recovery works
+20. No fake/mock infrastructure remains in production
+
+The finished result should be a real mobile infrastructure control panel for the user's own Ubuntu 20.04 server, capable of turning that machine into a small private hosting platform with VMs, containers, websites, APIs, domains, SSL, deployments, backups, monitoring, and secure remote administration.
