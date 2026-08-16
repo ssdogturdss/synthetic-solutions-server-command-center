@@ -1,254 +1,292 @@
-import React from 'react';
+import React, { useCallback } from 'react';
 import {
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
+  TouchableOpacity,
   View,
+  RefreshControl,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
+import { useQuery } from '@tanstack/react-query';
 import { useColors } from '@/hooks/useColors';
 import { useServer } from '@/context/ServerContext';
+import { api } from '@/lib/api';
+import { EmptyState } from '@/components/EmptyState';
 
-interface FeatureCard {
-  icon: keyof typeof Feather.glyphMap;
+interface HubSection {
+  id: string;
   title: string;
-  description: string;
-  tag: string;
-  tagColor: string;
+  subtitle: string;
+  icon: string;
+  color: string;
+  route: string;
+  badge?: string | number;
+  available: boolean;
+  comingSoon?: boolean;
 }
 
 export default function ControlScreen() {
   const colors = useColors();
-  const insets = useSafeAreaInsets();
+  const router = useRouter();
   const { activeServer } = useServer();
 
-  const topPad = Platform.OS === 'web' ? 67 : insets.top;
+  const { data: vms, refetch: refetchVms, isLoading: loadingVms } = useQuery({
+    queryKey: ['vms', activeServer?.id],
+    queryFn: () => api.vms.list(activeServer!.id),
+    enabled: !!activeServer && activeServer.status === 'ONLINE',
+    staleTime: 30_000,
+  });
 
-  const features: FeatureCard[] = [
+  const running = vms?.filter((v) => v.status === 'RUNNING').length ?? 0;
+  const vmCount = vms?.length ?? 0;
+
+  const refresh = useCallback(async () => {
+    await refetchVms();
+  }, [refetchVms]);
+
+  const sections: HubSection[] = [
     {
-      icon: 'terminal',
-      title: 'Terminal',
-      description:
-        'Full SSH shell access to your server with command history, keyboard shortcuts and multi-session support.',
-      tag: 'Task #4',
-      tagColor: colors.blue,
+      id: 'vms',
+      title: 'VM Manager',
+      subtitle: activeServer?.status === 'ONLINE'
+        ? `${running} running · ${vmCount} total`
+        : 'KVM / libvirt virtual machines',
+      icon: 'cpu',
+      color: colors.purple,
+      route: '/vms',
+      badge: vmCount > 0 ? vmCount : undefined,
+      available: !!activeServer,
     },
     {
-      icon: 'folder',
-      title: 'File Manager',
-      description:
-        'Browse the server filesystem, upload/download files, edit text files, and manage permissions.',
-      tag: 'Task #4',
-      tagColor: colors.blue,
+      id: 'docker',
+      title: 'Docker Control',
+      subtitle: 'Containers, images, volumes & networks',
+      icon: 'box',
+      color: colors.blue,
+      route: '/docker',
+      available: !!activeServer,
     },
     {
+      id: 'system',
+      title: 'System Monitor',
+      subtitle: 'Processes, services & resource usage',
       icon: 'activity',
+      color: colors.cyan,
+      route: '/system',
+      available: !!activeServer,
+    },
+    {
+      id: 'terminal',
+      title: 'Terminal',
+      subtitle: 'SSH shell — coming in next update',
+      icon: 'terminal',
+      color: colors.green,
+      route: '/terminal',
+      available: false,
+      comingSoon: true,
+    },
+    {
+      id: 'files',
+      title: 'File Manager',
+      subtitle: 'Browse & manage server files',
+      icon: 'folder',
+      color: colors.amber,
+      route: '/files',
+      available: false,
+      comingSoon: true,
+    },
+    {
+      id: 'logs',
       title: 'Log Viewer',
-      description:
-        'Tail and search system logs, application logs, and Docker container logs in real-time.',
-      tag: 'Task #4',
-      tagColor: colors.purple,
+      subtitle: 'Real-time system & service logs',
+      icon: 'file-text',
+      color: colors.red,
+      route: '/logs',
+      available: false,
+      comingSoon: true,
     },
   ];
 
-  return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <View
+  const renderSection = (section: HubSection) => {
+    const disabled = !section.available || section.comingSoon;
+
+    return (
+      <TouchableOpacity
+        key={section.id}
         style={[
-          styles.header,
+          styles.card,
           {
-            backgroundColor: colors.background,
-            borderBottomColor: colors.border,
-            paddingTop: topPad + 12,
+            backgroundColor: colors.card,
+            borderColor: section.available && !section.comingSoon
+              ? `${section.color}30`
+              : colors.border,
+            opacity: disabled ? 0.5 : 1,
           },
         ]}
+        onPress={() => {
+          if (!disabled) router.push(section.route as any);
+        }}
+        activeOpacity={disabled ? 1 : 0.75}
+        disabled={disabled}
       >
-        <Text style={[styles.headerTitle, { color: colors.foreground }]}>
-          Control
-        </Text>
-        {activeServer ? (
-          <View
-            style={[
-              styles.serverPill,
-              { backgroundColor: `${colors.primary}15`, borderColor: `${colors.primary}30` },
-            ]}
-          >
-            <View
-              style={[
-                styles.dot,
-                {
-                  backgroundColor:
-                    activeServer.status === 'ONLINE'
-                      ? colors.primary
-                      : colors.mutedForeground,
-                },
-              ]}
-            />
-            <Text
-              style={[styles.serverPillText, { color: colors.primary }]}
-              numberOfLines={1}
-            >
-              {activeServer.name}
-            </Text>
-          </View>
-        ) : null}
-      </View>
+        <View style={[styles.iconBox, { backgroundColor: `${section.color}18` }]}>
+          <Feather name={section.icon as any} size={22} color={section.color} />
+        </View>
 
-      <ScrollView
-        contentContainerStyle={[
-          styles.scroll,
-          { paddingBottom: insets.bottom + 100 },
-        ]}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Coming soon banner */}
-        <View
-          style={[
-            styles.banner,
-            {
-              backgroundColor: `${colors.amber}10`,
-              borderColor: `${colors.amber}30`,
-            },
-          ]}
-        >
-          <Feather name="clock" size={16} color={colors.amber} />
-          <Text style={[styles.bannerText, { color: colors.amber }]}>
-            These features are coming in the next release
+        <View style={styles.cardBody}>
+          <View style={styles.cardTitleRow}>
+            <Text style={[styles.cardTitle, { color: colors.foreground }]}>
+              {section.title}
+            </Text>
+            {section.comingSoon && (
+              <View style={[styles.soonBadge, { backgroundColor: `${colors.amber}18`, borderColor: `${colors.amber}30` }]}>
+                <Text style={[styles.soonText, { color: colors.amber }]}>Soon</Text>
+              </View>
+            )}
+            {section.badge !== undefined && (
+              <View style={[styles.countBadge, { backgroundColor: `${section.color}20` }]}>
+                <Text style={[styles.countText, { color: section.color }]}>
+                  {section.badge}
+                </Text>
+              </View>
+            )}
+          </View>
+          <Text style={[styles.cardSubtitle, { color: colors.mutedForeground }]}>
+            {section.subtitle}
           </Text>
         </View>
 
-        <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
-          Planned features
-        </Text>
+        {!section.comingSoon && (
+          <Feather name="chevron-right" size={18} color={colors.mutedForeground} />
+        )}
+      </TouchableOpacity>
+    );
+  };
 
-        {features.map((feat) => (
-          <View
-            key={feat.title}
-            style={[
-              styles.featureCard,
-              { backgroundColor: colors.card, borderColor: colors.border },
-            ]}
-          >
-            <View
-              style={[
-                styles.featureIconWrap,
-                { backgroundColor: `${colors.blue}15`, borderColor: `${colors.blue}30` },
-              ]}
-            >
-              <Feather name={feat.icon} size={22} color={colors.blue} />
-            </View>
-            <View style={styles.featureBody}>
-              <View style={styles.featureTop}>
-                <Text
-                  style={[styles.featureTitle, { color: colors.foreground }]}
-                >
-                  {feat.title}
-                </Text>
-                <View
-                  style={[
-                    styles.featureTag,
-                    { backgroundColor: `${feat.tagColor}15`, borderColor: `${feat.tagColor}30` },
-                  ]}
-                >
-                  <Text
-                    style={[styles.featureTagText, { color: feat.tagColor }]}
-                  >
-                    {feat.tag}
-                  </Text>
-                </View>
-              </View>
-              <Text
-                style={[
-                  styles.featureDesc,
-                  { color: colors.mutedForeground },
-                ]}
-              >
-                {feat.description}
-              </Text>
-            </View>
-          </View>
-        ))}
-
-        {/* Connection info */}
-        {!activeServer && (
-          <View
-            style={[
-              styles.noServerCard,
-              { backgroundColor: colors.card, borderColor: colors.border },
-            ]}
-          >
-            <Feather name="info" size={18} color={colors.mutedForeground} />
-            <Text
-              style={[styles.noServerText, { color: colors.mutedForeground }]}
-            >
-              Select a server in the Servers tab to enable terminal access.
+  return (
+    <SafeAreaView
+      style={[styles.container, { backgroundColor: colors.background }]}
+      edges={['top']}
+    >
+      {/* Header */}
+      <View style={styles.header}>
+        <View>
+          <Text style={[styles.heading, { color: colors.foreground }]}>Control Center</Text>
+          {activeServer ? (
+            <Text style={[styles.subheading, { color: colors.mutedForeground }]}>
+              {activeServer.name}
+              {activeServer.status === 'ONLINE' && (
+                <Text style={{ color: colors.green }}> · Online</Text>
+              )}
+              {activeServer.status !== 'ONLINE' && (
+                <Text style={{ color: colors.amber }}> · {activeServer.status}</Text>
+              )}
             </Text>
-          </View>
+          ) : (
+            <Text style={[styles.subheading, { color: colors.mutedForeground }]}>
+              No server selected
+            </Text>
+          )}
+        </View>
+      </View>
+
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        refreshControl={
+          <RefreshControl
+            refreshing={loadingVms}
+            onRefresh={refresh}
+            tintColor={colors.primary}
+          />
+        }
+      >
+        {!activeServer ? (
+          <EmptyState
+            icon="server"
+            title="No server selected"
+            description="Pick a server from the Servers tab to access Control Center tools."
+          />
+        ) : (
+          <>
+            <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
+              AVAILABLE NOW
+            </Text>
+            {sections.filter((s) => !s.comingSoon).map(renderSection)}
+
+            <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
+              COMING SOON
+            </Text>
+            {sections.filter((s) => s.comingSoon).map(renderSection)}
+          </>
         )}
       </ScrollView>
-    </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
   header: {
+    paddingHorizontal: 20,
+    paddingTop: 8,
+    paddingBottom: 16,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingBottom: 14,
-    borderBottomWidth: 1,
   },
-  headerTitle: { fontFamily: 'Inter_700Bold', fontSize: 22, letterSpacing: -0.5 },
-  serverPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    borderRadius: 20,
-    borderWidth: 1,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    maxWidth: 160,
+  heading: {
+    fontFamily: 'Inter_700Bold',
+    fontSize: 26,
+    letterSpacing: -0.5,
   },
-  dot: { width: 6, height: 6, borderRadius: 3 },
-  serverPillText: { fontFamily: 'Inter_500Medium', fontSize: 12 },
-  scroll: { padding: 16, gap: 12 },
-  banner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 14,
-    marginBottom: 4,
+  subheading: {
+    fontFamily: 'Inter_400Regular',
+    fontSize: 13,
+    marginTop: 2,
   },
-  bannerText: { fontFamily: 'Inter_500Medium', fontSize: 13, flex: 1, lineHeight: 18 },
+  scroll: { paddingHorizontal: 16, paddingBottom: 40, gap: 0 },
   sectionLabel: {
-    fontFamily: 'Inter_500Medium',
+    fontFamily: 'Inter_600SemiBold',
     fontSize: 11,
-    textTransform: 'uppercase',
-    letterSpacing: 1,
-    marginTop: 4,
-    marginBottom: 4,
+    letterSpacing: 1.2,
+    marginTop: 16,
+    marginBottom: 10,
+    paddingHorizontal: 4,
   },
-  featureCard: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    borderRadius: 14,
+  card: {
+    borderRadius: 16,
     borderWidth: 1,
     padding: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 14,
+    marginBottom: 10,
   },
-  featureIconWrap: { width: 46, height: 46, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
-  featureBody: { flex: 1, gap: 6 },
-  featureTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  featureTitle: { fontFamily: 'Inter_600SemiBold', fontSize: 15 },
-  featureTag: { borderRadius: 10, borderWidth: 1, paddingHorizontal: 8, paddingVertical: 2 },
-  featureTagText: { fontFamily: 'Inter_600SemiBold', fontSize: 10, textTransform: 'uppercase', letterSpacing: 0.5 },
-  featureDesc: { fontFamily: 'Inter_400Regular', fontSize: 13, lineHeight: 19 },
-  noServerCard: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 12, borderWidth: 1, padding: 16, marginTop: 8 },
-  noServerText: { fontFamily: 'Inter_400Regular', fontSize: 13, lineHeight: 19, flex: 1 },
+  iconBox: {
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cardBody: { flex: 1 },
+  cardTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 3 },
+  cardTitle: { fontFamily: 'Inter_600SemiBold', fontSize: 15 },
+  cardSubtitle: { fontFamily: 'Inter_400Regular', fontSize: 13, lineHeight: 18 },
+  soonBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    borderWidth: 1,
+  },
+  soonText: { fontFamily: 'Inter_600SemiBold', fontSize: 10 },
+  countBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 8,
+  },
+  countText: { fontFamily: 'Inter_700Bold', fontSize: 12 },
 });

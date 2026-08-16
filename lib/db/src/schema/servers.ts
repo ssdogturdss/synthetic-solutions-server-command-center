@@ -23,6 +23,20 @@ export const serversTable = pgTable("servers", {
   host: text("host").notNull(),
   port: integer("port").notNull().default(7777),
   agentTokenHash: text("agent_token_hash"),
+  /**
+   * Plaintext agent token — stored so the API server can authenticate
+   * proxy calls to the agent on behalf of the user.
+   * The API server is the issuer, so holding the plaintext is appropriate.
+   * Only populated for servers enrolled after this column was added.
+   */
+  agentToken: text("agent_token"),
+  /**
+   * Transport scheme for the agent proxy endpoint.
+   * MUST be "https" in production — the agent is exposed behind NGINX+TLS.
+   * "http" is accepted only for local development and is blocked in production
+   * by the SSRF filter (which rejects all non-public IP addresses).
+   */
+  scheme: text("scheme").notNull().default("https"),
   status: serverStatusEnum("status").notNull().default("PENDING"),
   capabilities: jsonb("capabilities").$type<Record<string, unknown>>(),
   osInfo: text("os_info"),

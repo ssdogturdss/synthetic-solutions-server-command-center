@@ -67,6 +67,21 @@ function RootLayoutNav() {
           name="enroll"
           options={{ headerShown: false, presentation: 'modal' }}
         />
+        {/* VM screens */}
+        <Stack.Screen name="vms" options={{ headerShown: false }} />
+        {/* Docker screens */}
+        <Stack.Screen name="docker" options={{ headerShown: false }} />
+        {/* System monitoring */}
+        <Stack.Screen
+          name="system"
+          options={{
+            headerShown: true,
+            title: 'System Monitor',
+            headerStyle: { backgroundColor: '#111827' },
+            headerTintColor: '#F1F5F9',
+            headerTitleStyle: { fontFamily: 'Inter_600SemiBold' },
+          }}
+        />
       </Stack>
     </>
   );

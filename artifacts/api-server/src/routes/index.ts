@@ -9,6 +9,8 @@ import jobsRouter from "./jobs";
 import auditRouter from "./audit";
 import backupsRouter from "./backups";
 import credentialsRouter from "./credentials";
+import dockerRouter from "./docker";
+import systemRouter from "./system";
 
 const router: IRouter = Router();
 
@@ -22,5 +24,7 @@ router.use(jobsRouter);
 router.use(auditRouter);
 router.use(backupsRouter);
 router.use(credentialsRouter);
+router.use(dockerRouter);
+router.use(systemRouter);
 
 export default router;

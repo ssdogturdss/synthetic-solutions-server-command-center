@@ -47,7 +47,9 @@ async function request<T>(
       body = await res.json();
     } catch {}
     const message =
-      (body as { message?: string })?.message ?? `HTTP ${res.status}`;
+      (body as { message?: string; error?: string })?.message ??
+      (body as { message?: string; error?: string })?.error ??
+      `HTTP ${res.status}`;
     throw new ApiError(res.status, message, body);
   }
 
@@ -124,12 +126,142 @@ export interface Vm {
   updatedAt: string;
 }
 
-export type AppStatus =
-  | 'DEPLOYING'
-  | 'RUNNING'
-  | 'STOPPED'
-  | 'FAILED'
-  | 'BUILDING';
+export interface VmCreateInput {
+  name: string;
+  os?: string;
+  osVersion?: string;
+  cpuCount?: number;
+  ramMb?: number;
+  diskGb?: number;
+  network?: string;
+  autostart?: boolean;
+}
+
+export interface BackgroundJob {
+  id: number;
+  type: string;
+  serverId: number;
+  status: 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'FAILED' | 'CANCELLED';
+  progress: number;
+  currentStep?: string | null;
+  error?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  createdAt: string;
+}
+
+// Docker types
+export type ContainerState = 'running' | 'exited' | 'paused' | 'created' | 'restarting' | 'removing' | 'dead' | string;
+
+export interface DockerPort {
+  hostPort: number;
+  containerPort: number;
+  protocol: string;
+}
+
+export interface DockerContainer {
+  id: string;
+  name: string;
+  image: string;
+  imageId: string;
+  state: ContainerState;
+  status: string;
+  ports: DockerPort[];
+  cpuPercent: number;
+  memUsageMb: number;
+  memLimitMb: number;
+  netRxMb: number;
+  netTxMb: number;
+  createdAt: string;
+}
+
+export interface DockerImage {
+  id: string;
+  tags: string[];
+  sizeMb: number;
+  createdAt: string;
+}
+
+export interface DockerVolume {
+  name: string;
+  driver: string;
+  mountpoint: string;
+  sizeMb?: number;
+  createdAt: string;
+}
+
+export interface DockerNetwork {
+  id: string;
+  name: string;
+  driver: string;
+  scope: string;
+  subnet?: string;
+  gateway?: string;
+  containers: number;
+}
+
+// System monitoring types
+export interface SystemProcess {
+  pid: number;
+  name: string;
+  user: string;
+  cpuPercent: number;
+  memPercent: number;
+  memRssMb: number;
+  status: string;
+  command: string;
+}
+
+export interface SystemService {
+  name: string;
+  displayName: string;
+  activeState: 'active' | 'inactive' | 'failed' | 'activating' | 'deactivating' | 'unknown';
+  subState: string;
+  description?: string;
+}
+
+export interface CpuCore {
+  core: number;
+  percent: number;
+}
+
+export interface MountPoint {
+  device: string;
+  mountpoint: string;
+  totalGb: number;
+  usedGb: number;
+  usedPercent: number;
+}
+
+export interface NetInterface {
+  name: string;
+  ip: string;
+  rxMbps: number;
+  txMbps: number;
+  rxTotalMb: number;
+  txTotalMb: number;
+}
+
+export interface SystemMemory {
+  totalGb: number;
+  usedGb: number;
+  freeGb: number;
+  swapTotalGb?: number;
+  swapUsedGb?: number;
+}
+
+export interface SystemData {
+  memory?: SystemMemory;
+  processes: SystemProcess[];
+  services: SystemService[];
+  cpuCores: CpuCore[];
+  mountPoints: MountPoint[];
+  netInterfaces: NetInterface[];
+  updatedAt: number;
+}
+
+// Existing types
+export type AppStatus = 'DEPLOYING' | 'RUNNING' | 'STOPPED' | 'FAILED' | 'BUILDING';
 
 export interface Application {
   id: number;
@@ -167,12 +299,7 @@ export interface NginxRule {
   updatedAt: string;
 }
 
-export type BackupStatus =
-  | 'PENDING'
-  | 'RUNNING'
-  | 'SUCCESS'
-  | 'FAILED'
-  | 'VERIFYING';
+export type BackupStatus = 'PENDING' | 'RUNNING' | 'SUCCESS' | 'FAILED' | 'VERIFYING';
 
 export interface Backup {
   id: number;
@@ -209,7 +336,7 @@ export interface AuditEvent {
   createdAt: string;
 }
 
-// ─── Auth endpoints ───────────────────────────────────────────────────────────
+// ─── API client ───────────────────────────────────────────────────────────────
 
 export const api = {
   auth: {
@@ -218,30 +345,13 @@ export const api = {
       username: string;
       password: string;
       displayName?: string;
-    }) =>
-      request<AuthResponse>('/api/auth/register', {
-        method: 'POST',
-        body: JSON.stringify(body),
-      }),
-
+    }) => request<AuthResponse>('/api/auth/register', { method: 'POST', body: JSON.stringify(body) }),
     login: (body: { email: string; password: string }) =>
-      request<AuthResponse>('/api/auth/login', {
-        method: 'POST',
-        body: JSON.stringify(body),
-      }),
-
+      request<AuthResponse>('/api/auth/login', { method: 'POST', body: JSON.stringify(body) }),
     refresh: (refreshToken: string) =>
-      request<TokenPair>('/api/auth/refresh', {
-        method: 'POST',
-        body: JSON.stringify({ refreshToken }),
-      }),
-
+      request<TokenPair>('/api/auth/refresh', { method: 'POST', body: JSON.stringify({ refreshToken }) }),
     logout: (refreshToken?: string) =>
-      request<{ ok: boolean }>('/api/auth/logout', {
-        method: 'POST',
-        body: JSON.stringify({ refreshToken }),
-      }),
-
+      request<{ ok: boolean }>('/api/auth/logout', { method: 'POST', body: JSON.stringify({ refreshToken }) }),
     me: () => request<User>('/api/auth/me'),
   },
 
@@ -249,70 +359,101 @@ export const api = {
     list: () => request<Server[]>('/api/servers'),
     get: (id: number) => request<Server>(`/api/servers/${id}`),
     create: (body: { name: string; host: string; port?: number }) =>
-      request<ServerWithEnrollment>('/api/servers', {
-        method: 'POST',
-        body: JSON.stringify(body),
-      }),
-    delete: (id: number) =>
-      request<void>(`/api/servers/${id}`, { method: 'DELETE' }),
+      request<ServerWithEnrollment>('/api/servers', { method: 'POST', body: JSON.stringify(body) }),
+    delete: (id: number) => request<void>(`/api/servers/${id}`, { method: 'DELETE' }),
     enroll: (body: { code: string }) =>
       request<{ agentToken: string; serverId: number }>('/api/servers/enroll', {
-        method: 'POST',
-        body: JSON.stringify(body),
+        method: 'POST', body: JSON.stringify(body),
       }),
   },
 
   vms: {
-    list: (serverId: number) =>
-      request<Vm[]>(`/api/servers/${serverId}/vms`),
-    action: (
+    list: (serverId: number) => request<Vm[]>(`/api/servers/${serverId}/vms`),
+    get: (serverId: number, id: number) => request<Vm>(`/api/servers/${serverId}/vms/${id}`),
+    create: (serverId: number, body: VmCreateInput) =>
+      request<{ vm: Vm; jobId: number }>(`/api/servers/${serverId}/vms`, {
+        method: 'POST', body: JSON.stringify(body),
+      }),
+    action: (serverId: number, id: number, action: 'start' | 'stop' | 'restart' | 'delete') =>
+      request<{ ok: boolean }>(`/api/servers/${serverId}/vms/${id}/${action}`, { method: 'POST' }),
+    delete: (serverId: number, id: number) =>
+      request<void>(`/api/servers/${serverId}/vms/${id}`, { method: 'DELETE' }),
+  },
+
+  jobs: {
+    list: (serverId: number, limit = 20) =>
+      request<BackgroundJob[]>(`/api/servers/${serverId}/jobs?limit=${limit}`),
+    get: (serverId: number, id: number) =>
+      request<BackgroundJob>(`/api/servers/${serverId}/jobs/${id}`),
+  },
+
+  docker: {
+    containers: (serverId: number) =>
+      request<DockerContainer[]>(`/api/servers/${serverId}/docker/containers`),
+    containerAction: (
       serverId: number,
-      id: number,
-      action: 'start' | 'stop' | 'restart' | 'delete',
+      name: string,
+      action: 'start' | 'stop' | 'restart' | 'remove' | 'pause' | 'unpause',
     ) =>
       request<{ ok: boolean }>(
-        `/api/servers/${serverId}/vms/${id}/${action}`,
+        `/api/servers/${serverId}/docker/containers/${encodeURIComponent(name)}/${action}`,
+        { method: 'POST' },
+      ),
+    containerLogs: (serverId: number, name: string, tail = 100) =>
+      request<{ lines: string[] }>(
+        `/api/servers/${serverId}/docker/containers/${encodeURIComponent(name)}/logs?tail=${tail}`,
+      ),
+    images: (serverId: number) => request<DockerImage[]>(`/api/servers/${serverId}/docker/images`),
+    pullImage: (serverId: number, image: string) =>
+      request<{ ok: boolean }>(`/api/servers/${serverId}/docker/images/pull`, {
+        method: 'POST', body: JSON.stringify({ image }),
+      }),
+    removeImage: (serverId: number, id: string) =>
+      request<{ ok: boolean }>(`/api/servers/${serverId}/docker/images/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      }),
+    // Volumes — agent supports GET only (no create/delete via API)
+    volumes: (serverId: number) => request<DockerVolume[]>(`/api/servers/${serverId}/docker/volumes`),
+    // Networks — agent supports GET only (no create/delete via API)
+    networks: (serverId: number) => request<DockerNetwork[]>(`/api/servers/${serverId}/docker/networks`),
+  },
+
+  system: {
+    get: (serverId: number) => request<SystemData>(`/api/servers/${serverId}/system`),
+    processes: (serverId: number) => request<SystemProcess[]>(`/api/servers/${serverId}/system/processes`),
+    services: (serverId: number) => request<SystemService[]>(`/api/servers/${serverId}/system/services`),
+    serviceAction: (serverId: number, name: string, action: 'start' | 'stop' | 'restart' | 'enable' | 'disable') =>
+      request<{ ok: boolean }>(
+        `/api/servers/${serverId}/system/services/${encodeURIComponent(name)}/${action}`,
         { method: 'POST' },
       ),
   },
 
   applications: {
-    list: (serverId: number) =>
-      request<Application[]>(`/api/servers/${serverId}/applications`),
+    list: (serverId: number) => request<Application[]>(`/api/servers/${serverId}/applications`),
   },
 
   domains: {
-    list: (serverId: number) =>
-      request<Domain[]>(`/api/servers/${serverId}/domains`),
+    list: (serverId: number) => request<Domain[]>(`/api/servers/${serverId}/domains`),
   },
 
   nginx: {
-    list: (serverId: number) =>
-      request<NginxRule[]>(`/api/servers/${serverId}/nginx-rules`),
+    list: (serverId: number) => request<NginxRule[]>(`/api/servers/${serverId}/nginx-rules`),
   },
 
   backups: {
-    list: (serverId: number) =>
-      request<Backup[]>(`/api/servers/${serverId}/backups`),
-    create: (
-      serverId: number,
-      body: { name: string; type: string; destinationType?: string },
-    ) =>
-      request<{ backup: Backup; jobId: number }>(
-        `/api/servers/${serverId}/backups`,
-        { method: 'POST', body: JSON.stringify(body) },
-      ),
+    list: (serverId: number) => request<Backup[]>(`/api/servers/${serverId}/backups`),
+    create: (serverId: number, body: { name: string; type: string; destinationType?: string }) =>
+      request<{ backup: Backup; jobId: number }>(`/api/servers/${serverId}/backups`, {
+        method: 'POST', body: JSON.stringify(body),
+      }),
   },
 
   credentials: {
     list: () => request<Credential[]>('/api/credentials'),
     create: (body: { name: string; service: string; value: string }) =>
-      request<Credential>('/api/credentials', {
-        method: 'POST',
-        body: JSON.stringify(body),
-      }),
-    delete: (id: number) =>
-      request<void>(`/api/credentials/${id}`, { method: 'DELETE' }),
+      request<Credential>('/api/credentials', { method: 'POST', body: JSON.stringify(body) }),
+    delete: (id: number) => request<void>(`/api/credentials/${id}`, { method: 'DELETE' }),
   },
 
   audit: {

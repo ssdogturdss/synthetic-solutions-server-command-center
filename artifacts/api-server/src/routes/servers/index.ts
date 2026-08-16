@@ -6,6 +6,7 @@ import crypto from "crypto";
 import rateLimit from "express-rate-limit";
 import { requireAuth, requireRole, type AuthenticatedRequest } from "../../middlewares/auth";
 import { logAuditEvent } from "../../lib/audit";
+import { encryptToken } from "../../lib/token-crypto.js";
 import { getBroadcaster } from "../../lib/jobs";
 
 // Strict rate limiter for enrollment: 5 attempts per 15 min per IP.
@@ -79,7 +80,18 @@ router.get("/servers/:id", requireAuth, async (req, res): Promise<void> => {
 const CreateServerSchema = z.object({
   name: z.string().min(1).max(64),
   host: z.string().min(1),
-  port: z.number().int().min(1).max(65535).optional().default(7777),
+  /**
+   * Transport scheme.  "https" (default) requires the agent to be behind
+   * NGINX or another TLS reverse proxy.  "http" is accepted only for local
+   * development and is blocked by the SSRF filter in production (all private/
+   * loopback addresses are rejected).
+   */
+  scheme: z.enum(["https", "http"]).default("https"),
+  /**
+   * Default port follows the scheme: 443 for HTTPS (standard NGINX/TLS),
+   * 7777 for HTTP (local development).
+   */
+  port: z.number().int().min(1).max(65535).optional(),
 });
 
 router.post("/servers", requireAuth, async (req, res): Promise<void> => {
@@ -87,9 +99,18 @@ router.post("/servers", requireAuth, async (req, res): Promise<void> => {
   const parsed = CreateServerSchema.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: parsed.error.message }); return; }
 
+  // Default port follows scheme: 443 for HTTPS, 7777 for HTTP (dev)
+  const port = parsed.data.port ?? (parsed.data.scheme === "https" ? 443 : 7777);
+
   const [server] = await db
     .insert(serversTable)
-    .values({ name: parsed.data.name, host: parsed.data.host, port: parsed.data.port, ownerId: user.sub })
+    .values({
+      name: parsed.data.name,
+      host: parsed.data.host,
+      scheme: parsed.data.scheme,
+      port,
+      ownerId: user.sub,
+    })
     .returning();
 
   // Generate 6-digit enrollment code
@@ -104,7 +125,30 @@ router.post("/servers", requireAuth, async (req, res): Promise<void> => {
 
   await logAuditEvent({ userId: user.sub, action: "server.create", targetType: "server", targetId: String(server.id), req });
 
-  res.status(201).json({ server: { id: server.id, name: server.name, host: server.host, port: server.port, status: server.status }, enrollmentCode: code, expiresAt });
+  res.status(201).json({
+    server: { id: server.id, name: server.name, host: server.host, port: server.port, scheme: server.scheme, status: server.status },
+    enrollmentCode: code,
+    expiresAt,
+    setupGuide: {
+      agentInstall: "curl -fsSL https://raw.githubusercontent.com/synthetic-solutions/agent/main/install.sh | bash",
+      nginxTemplate: `
+# /etc/nginx/sites-available/synthetic-agent
+server {
+    listen 443 ssl;
+    server_name ${parsed.data.host};
+
+    ssl_certificate /etc/letsencrypt/live/${parsed.data.host}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${parsed.data.host}/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:7777;
+        proxy_set_header Host $host;
+        proxy_set_header X-Agent-Token $http_x_agent_token;
+    }
+}`.trim(),
+      enrollCommand: `synthetic-agent enroll --code=<CODE> --api=https://<API_HOST>`,
+    },
+  });
 });
 
 // POST /api/servers/enroll — agent calls this (no user auth; enrollment code is the auth mechanism)
@@ -148,15 +192,20 @@ router.post("/servers/enroll", enrollRateLimit, async (req, res): Promise<void> 
     return;
   }
 
-  // Generate agent token (stored as hash, returned plaintext once)
+  // Generate agent token.
+  // The plaintext is returned to the agent once.  Before persisting, encrypt it
+  // with AES-256-GCM (key derived from SESSION_SECRET) so that database access
+  // alone is not sufficient to obtain a working bearer credential.
   const agentToken = crypto.randomBytes(32).toString("hex");
   const agentTokenHash = crypto.createHash("sha256").update(agentToken).digest("hex");
+  const agentTokenEncrypted = encryptToken(agentToken);
 
   await db
     .update(serversTable)
     .set({
       status: "ONLINE",
       agentTokenHash,
+      agentToken: agentTokenEncrypted, // stored encrypted (AES-256-GCM)
       capabilities: parsed.data.capabilities,
       osInfo: parsed.data.osInfo,
       lastSeenAt: new Date(),

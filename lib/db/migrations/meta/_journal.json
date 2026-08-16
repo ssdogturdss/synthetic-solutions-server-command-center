@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1786920866389,
+      "tag": "0000_wonderful_victor_mancha",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1786920866390,
+      "tag": "0001_add_agent_token",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1786920866391,
+      "tag": "0002_add_server_scheme",
+      "breakpoints": true
+    }
+  ]
+}
