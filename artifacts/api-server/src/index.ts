@@ -5,6 +5,8 @@ import { logger } from "./lib/logger";
 import { WebSocketBroadcaster } from "./lib/ws-broadcaster";
 import { startJobWorker, setBroadcaster } from "./lib/jobs";
 import { closeRedis } from "./lib/redis";
+import { db, serversTable } from "@workspace/db";
+import { and, eq } from "drizzle-orm";
 
 const rawPort = process.env["PORT"];
 
@@ -21,7 +23,22 @@ const httpServer = createServer(app);
 
 // WebSocket server attached to the same HTTP server
 const wss = new WebSocketServer({ server: httpServer, path: "/api/ws" });
-const broadcaster = new WebSocketBroadcaster(wss);
+
+// Ownership verifier: ensures that the userId is the ownerId of the requested serverId.
+// Prevents cross-tenant subscription — any auth frame that names a server the user
+// does not own is rejected and the socket is closed.
+const broadcaster = new WebSocketBroadcaster(
+  wss,
+  async (userId: number, serverId: number): Promise<boolean> => {
+    const [row] = await db
+      .select({ id: serversTable.id })
+      .from(serversTable)
+      .where(and(eq(serversTable.id, serverId), eq(serversTable.ownerId, userId)))
+      .limit(1);
+    return !!row;
+  },
+);
+
 setBroadcaster(broadcaster);
 
 // Start background job worker

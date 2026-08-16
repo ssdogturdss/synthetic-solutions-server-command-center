@@ -3,8 +3,22 @@ import { db, serversTable, enrollmentCodesTable } from "@workspace/db";
 import { eq, and, gt } from "drizzle-orm";
 import { z } from "zod";
 import crypto from "crypto";
+import rateLimit from "express-rate-limit";
 import { requireAuth, requireRole, type AuthenticatedRequest } from "../../middlewares/auth";
 import { logAuditEvent } from "../../lib/audit";
+import { getBroadcaster } from "../../lib/jobs";
+
+// Strict rate limiter for enrollment: 5 attempts per 15 min per IP.
+// This limits online/distributed brute-force against the 6-digit code space.
+const enrollRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => req.ip ?? req.socket.remoteAddress ?? "unknown",
+  message: { error: "Too many enrollment attempts. Please wait 15 minutes before trying again." },
+  skipSuccessfulRequests: false,
+});
 
 const router: IRouter = Router();
 
@@ -93,7 +107,9 @@ router.post("/servers", requireAuth, async (req, res): Promise<void> => {
   res.status(201).json({ server: { id: server.id, name: server.name, host: server.host, port: server.port, status: server.status }, enrollmentCode: code, expiresAt });
 });
 
-// POST /api/servers/enroll — mobile submits enrollment code to pair a server
+// POST /api/servers/enroll — agent calls this (no user auth; enrollment code is the auth mechanism)
+// The server agent on Ubuntu runs: synthetic-agent enroll --code=XXXXXX --api=https://...
+// The agent calls this endpoint with the 6-digit code and receives an agentToken for future heartbeats.
 const EnrollSchema = z.object({
   code: z.string().length(6),
   serverName: z.string().optional(),
@@ -101,15 +117,18 @@ const EnrollSchema = z.object({
   osInfo: z.string().optional(),
 });
 
-router.post("/servers/enroll", requireAuth, async (req, res): Promise<void> => {
-  const user = (req as AuthenticatedRequest).user;
+router.post("/servers/enroll", enrollRateLimit, async (req, res): Promise<void> => {
   const parsed = EnrollSchema.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: parsed.error.message }); return; }
 
   const codeHash = hashCode(parsed.data.code);
-  const [enrollment] = await db
-    .select()
-    .from(enrollmentCodesTable)
+
+  // Atomic consume: the WHERE clause includes `used = false AND expires_at > NOW()`,
+  // so only one concurrent request can succeed — the DB UPDATE is serialized by the
+  // engine and a second request will match 0 rows even if it races the first.
+  const [consumed] = await db
+    .update(enrollmentCodesTable)
+    .set({ used: true, usedAt: new Date() })
     .where(
       and(
         eq(enrollmentCodesTable.codeHash, codeHash),
@@ -117,54 +136,36 @@ router.post("/servers/enroll", requireAuth, async (req, res): Promise<void> => {
         gt(enrollmentCodesTable.expiresAt, new Date()),
       ),
     )
-    .limit(1);
+    .returning();
 
-  if (!enrollment) {
+  if (!consumed) {
     res.status(400).json({ error: "Invalid, expired, or already-used enrollment code" });
     return;
   }
 
-  // Generate agent token
+  if (!consumed.serverId) {
+    res.status(400).json({ error: "Enrollment code has no associated server" });
+    return;
+  }
+
+  // Generate agent token (stored as hash, returned plaintext once)
   const agentToken = crypto.randomBytes(32).toString("hex");
   const agentTokenHash = crypto.createHash("sha256").update(agentToken).digest("hex");
 
   await db
-    .update(enrollmentCodesTable)
-    .set({ used: true, usedAt: new Date() })
-    .where(eq(enrollmentCodesTable.id, enrollment.id));
+    .update(serversTable)
+    .set({
+      status: "ONLINE",
+      agentTokenHash,
+      capabilities: parsed.data.capabilities,
+      osInfo: parsed.data.osInfo,
+      lastSeenAt: new Date(),
+    })
+    .where(eq(serversTable.id, consumed.serverId));
 
-  let serverId = enrollment.serverId;
-  if (serverId) {
-    await db
-      .update(serversTable)
-      .set({
-        status: "ONLINE",
-        agentTokenHash,
-        capabilities: parsed.data.capabilities,
-        osInfo: parsed.data.osInfo,
-        lastSeenAt: new Date(),
-      })
-      .where(eq(serversTable.id, serverId));
-  } else {
-    const [server] = await db
-      .insert(serversTable)
-      .values({
-        name: parsed.data.serverName ?? "My Server",
-        host: "unknown",
-        port: 7777,
-        ownerId: user.sub,
-        status: "ONLINE",
-        agentTokenHash,
-        capabilities: parsed.data.capabilities,
-        osInfo: parsed.data.osInfo,
-      })
-      .returning();
-    serverId = server.id;
-  }
+  await logAuditEvent({ action: "server.enroll", targetType: "server", targetId: String(consumed.serverId), req });
 
-  await logAuditEvent({ userId: user.sub, action: "server.enroll", targetType: "server", targetId: String(serverId), req });
-
-  res.json({ agentToken, serverId });
+  res.json({ agentToken, serverId: consumed.serverId });
 });
 
 // DELETE /api/servers/:id
@@ -185,7 +186,7 @@ router.delete("/servers/:id", requireAuth, requireRole("OWNER", "ADMIN"), async 
   res.sendStatus(204);
 });
 
-// POST /api/servers/:id/heartbeat — agent heartbeat
+// POST /api/servers/:id/heartbeat — agent heartbeat (updates lastSeenAt, keeps status ONLINE)
 router.post("/servers/:id/heartbeat", async (req, res): Promise<void> => {
   const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   const id = parseInt(raw, 10);
@@ -206,6 +207,57 @@ router.post("/servers/:id/heartbeat", async (req, res): Promise<void> => {
   await db
     .update(serversTable)
     .set({ lastSeenAt: new Date(), status: "ONLINE" })
+    .where(eq(serversTable.id, id));
+
+  res.json({ ok: true });
+});
+
+// POST /api/servers/:id/metrics — agent pushes live system metrics; broadcasts to WebSocket subscribers
+const MetricsSchema = z.object({
+  cpu: z.number().min(0).max(100),
+  ram: z.number().min(0).max(100),
+  disk: z.number().min(0).max(100),
+  netRxKbps: z.number().min(0).default(0),
+  netTxKbps: z.number().min(0).default(0),
+  uptime: z.number().min(0).default(0),
+  kernel: z.string().optional().default(""),
+  ip: z.string().optional().default(""),
+  loadAvg: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),
+  vmCount: z.number().int().min(0).default(0),
+  containerCount: z.number().int().min(0).default(0),
+  appCount: z.number().int().min(0).default(0),
+});
+
+router.post("/servers/:id/metrics", async (req, res): Promise<void> => {
+  const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const id = parseInt(raw, 10);
+  if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+
+  const agentToken = req.headers["x-agent-token"] as string;
+  if (!agentToken) { res.status(401).json({ error: "Missing agent token" }); return; }
+
+  const hash = crypto.createHash("sha256").update(agentToken).digest("hex");
+  const [server] = await db
+    .select({ id: serversTable.id })
+    .from(serversTable)
+    .where(and(eq(serversTable.id, id), eq(serversTable.agentTokenHash!, hash)))
+    .limit(1);
+
+  if (!server) { res.status(401).json({ error: "Invalid agent token" }); return; }
+
+  const parsed = MetricsSchema.safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: parsed.error.message }); return; }
+
+  // Broadcast metrics to all WebSocket clients subscribed to this server
+  const broadcaster = getBroadcaster();
+  if (broadcaster) {
+    broadcaster.broadcast("metrics", { ...parsed.data, serverId: id, timestamp: Date.now() }, id);
+  }
+
+  // Update server lastSeenAt
+  await db
+    .update(serversTable)
+    .set({ lastSeenAt: new Date() })
     .where(eq(serversTable.id, id));
 
   res.json({ ok: true });

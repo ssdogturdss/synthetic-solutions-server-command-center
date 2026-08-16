@@ -32,6 +32,10 @@ export function setBroadcaster(b: WebSocketBroadcaster) {
   broadcaster = b;
 }
 
+export function getBroadcaster(): WebSocketBroadcaster | null {
+  return broadcaster;
+}
+
 export function getJobQueue(): Queue<JobPayload> {
   if (!queue) {
     queue = new Queue<JobPayload>(QUEUE_NAME, {
@@ -51,7 +55,7 @@ export async function enqueueJob(
   payload: Omit<JobPayload, "dbJobId">,
   dbJobId: number,
 ): Promise<void> {
-  await getJobQueue().add(type, { ...payload, dbJobId });
+  await getJobQueue().add(type, { ...payload, dbJobId } as JobPayload);
 }
 
 export async function updateJobProgress(
