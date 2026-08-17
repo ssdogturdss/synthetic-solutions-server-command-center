@@ -184,6 +184,54 @@ router.post("/auth/logout", requireAuth, async (req, res): Promise<void> => {
   res.json({ ok: true });
 });
 
+// POST /api/auth/auto-login
+// Passwordless login for personal deployments. Only works when ADMIN_AUTO_LOGIN=true.
+// Finds the first OWNER user (or creates one) and issues a long-lived session.
+router.post("/auth/auto-login", async (req, res): Promise<void> => {
+  if (process.env["ADMIN_AUTO_LOGIN"] !== "true") {
+    res.status(403).json({ error: "Auto-login is disabled on this server" });
+    return;
+  }
+
+  // Find or create the owner account
+  let user = (await db.select().from(usersTable).where(eq(usersTable.role, "OWNER")).limit(1))[0];
+
+  if (!user) {
+    // No owner yet — create a default one
+    const [created] = await db
+      .insert(usersTable)
+      .values({
+        email: "admin@local",
+        username: "admin",
+        passwordHash: await hashPassword(crypto.randomUUID()),
+        role: "OWNER",
+      })
+      .returning();
+    user = created;
+    await logAuditEvent({ userId: user.id, action: "user.auto-created", req });
+  }
+
+  const { token: refreshToken, jti } = signRefreshToken(user.id);
+  const accessToken = signAccessToken({ sub: user.id, email: user.email, role: user.role });
+
+  await db.insert(sessionsTable).values({
+    userId: user.id,
+    refreshTokenHash: hashToken(jti),
+    userAgent: req.headers["user-agent"],
+    ipAddress: req.ip,
+    // Long-lived — 1 year
+    expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
+  });
+
+  await logAuditEvent({ userId: user.id, action: "auth.auto-login", req });
+
+  res.json({
+    accessToken,
+    refreshToken,
+    user: { id: user.id, email: user.email, username: user.username, role: user.role, displayName: user.displayName },
+  });
+});
+
 // GET /api/auth/me
 router.get("/auth/me", requireAuth, async (req, res): Promise<void> => {
   const authUser = (req as AuthenticatedRequest).user;

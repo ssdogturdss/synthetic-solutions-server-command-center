@@ -11,12 +11,10 @@ import {
   Router as WouterRouter,
 } from 'wouter';
 
-import { AuthProvider } from '@/hooks/use-auth';
-import { ProtectedRoute } from '@/components/protected-route';
+import { AuthProvider, useAuth } from '@/hooks/use-auth';
+import { Layout } from '@/components/layout';
 
 // Pages
-import Login from '@/pages/login';
-import Register from '@/pages/register';
 import Dashboard from '@/pages/dashboard';
 import Servers from '@/pages/servers';
 import ServerDetail from '@/pages/server-detail';
@@ -34,58 +32,35 @@ const queryClient = new QueryClient({
 });
 
 function Router() {
+  const { ready } = useAuth();
+
+  // Hold rendering until the auto-login attempt resolves so React Query hooks
+  // always fire with a valid token in localStorage rather than getting 401s.
+  if (!ready) {
+    return (
+      <div className="flex h-[100dvh] items-center justify-center bg-background">
+        <div className="flex flex-col items-center gap-3 text-muted-foreground">
+          <span className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+          <span className="text-sm">Connecting…</span>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <RoutedErrorBoundary>
-      <Switch>
-        {/* Public Routes */}
-        <Route path="/login" component={Login} />
-        <Route path="/register" component={Register} />
-
-        {/* Protected Routes */}
-        <Route path="/">
-          <ProtectedRoute>
-            <Dashboard />
-          </ProtectedRoute>
-        </Route>
-        
-        <Route path="/servers">
-          <ProtectedRoute>
-            <Servers />
-          </ProtectedRoute>
-        </Route>
-        
-        <Route path="/servers/:id">
-          <ProtectedRoute>
-            <ServerDetail />
-          </ProtectedRoute>
-        </Route>
-        
-        <Route path="/servers/:id/:tab">
-          <ProtectedRoute>
-            <ServerDetail />
-          </ProtectedRoute>
-        </Route>
-
-        <Route path="/audit">
-          <ProtectedRoute>
-            <AuditLog />
-          </ProtectedRoute>
-        </Route>
-
-        <Route path="/credentials">
-          <ProtectedRoute>
-            <Credentials />
-          </ProtectedRoute>
-        </Route>
-
-        <Route path="/settings">
-          <ProtectedRoute>
-            <Settings />
-          </ProtectedRoute>
-        </Route>
-
-        <Route component={NotFound} />
-      </Switch>
+      <Layout>
+        <Switch>
+          <Route path="/" component={Dashboard} />
+          <Route path="/servers" component={Servers} />
+          <Route path="/servers/:id" component={ServerDetail} />
+          <Route path="/servers/:id/:tab" component={ServerDetail} />
+          <Route path="/audit" component={AuditLog} />
+          <Route path="/credentials" component={Credentials} />
+          <Route path="/settings" component={Settings} />
+          <Route component={NotFound} />
+        </Switch>
+      </Layout>
     </RoutedErrorBoundary>
   );
 }

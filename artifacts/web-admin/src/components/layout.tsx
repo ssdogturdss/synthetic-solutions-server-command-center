@@ -1,43 +1,24 @@
 import React from 'react';
 import { Link, useLocation } from 'wouter';
-import { useAuth } from '@/hooks/use-auth';
 import {
   LayoutDashboard,
   Server,
   ActivitySquare,
   KeyRound,
   Settings,
-  LogOut
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { Button } from '@/components/ui/button';
 
 export function Layout({ children }: { children: React.ReactNode }) {
-  const [location, setLocation] = useLocation();
-  const { logout } = useAuth();
+  const [location] = useLocation();
 
   const navItems = [
-    { href: '/', label: 'Dashboard', icon: LayoutDashboard },
-    { href: '/servers', label: 'Servers', icon: Server },
-    { href: '/audit', label: 'Audit Log', icon: ActivitySquare },
-    { href: '/credentials', label: 'Credentials', icon: KeyRound },
-    { href: '/settings', label: 'Settings', icon: Settings },
+    { href: '/',            label: 'Dashboard',  icon: LayoutDashboard },
+    { href: '/servers',     label: 'Servers',    icon: Server },
+    { href: '/audit',       label: 'Audit Log',  icon: ActivitySquare },
+    { href: '/credentials', label: 'Credentials',icon: KeyRound },
+    { href: '/settings',    label: 'Settings',   icon: Settings },
   ];
-
-  const handleLogout = async () => {
-    try {
-      await fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('accessToken')}`
-        },
-        body: JSON.stringify({ refreshToken: localStorage.getItem('refreshToken') })
-      });
-    } catch (e) {}
-    logout();
-    setLocation('/login');
-  };
 
   return (
     <div className="flex h-[100dvh] w-full overflow-hidden bg-background text-foreground">
@@ -49,21 +30,22 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <span className="font-bold tracking-wider uppercase text-sm">Synthetic Admin</span>
           </div>
         </div>
-        
+
         <nav className="flex-1 py-6 px-3 space-y-1 overflow-y-auto">
           {navItems.map((item) => {
-            const isActive = location === item.href || (item.href !== '/' && location.startsWith(item.href));
+            const isActive =
+              location === item.href ||
+              (item.href !== '/' && location.startsWith(item.href));
             const Icon = item.icon;
-            
             return (
-              <Link 
-                key={item.href} 
+              <Link
+                key={item.href}
                 href={item.href}
                 className={cn(
-                  "flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors",
-                  isActive 
-                    ? "bg-primary/10 text-primary" 
-                    : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+                  'flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors',
+                  isActive
+                    ? 'bg-primary/10 text-primary'
+                    : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
                 )}
               >
                 <Icon className="w-4 h-4" />
@@ -72,20 +54,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
             );
           })}
         </nav>
-
-        <div className="p-4 border-t border-border">
-          <Button 
-            variant="ghost" 
-            className="w-full justify-start text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-            onClick={handleLogout}
-          >
-            <LogOut className="w-4 h-4 mr-2" />
-            Logout
-          </Button>
-        </div>
       </aside>
 
-      {/* Main Content */}
+      {/* Main content */}
       <main className="flex-1 flex flex-col overflow-hidden">
         <div className="flex-1 overflow-y-auto p-6 md:p-8">
           {children}
