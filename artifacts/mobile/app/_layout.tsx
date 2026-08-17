@@ -35,7 +35,10 @@ const queryClient = new QueryClient({
   },
 });
 
-/** Handles auth-based navigation redirects */
+/**
+ * Redirect away from (auth) screens if somehow navigated there while
+ * already authenticated. Never redirect TO login — the app opens directly.
+ */
 function AuthRedirect() {
   const { isAuthenticated, isLoading } = useAuth();
   const segments = useSegments();
@@ -43,12 +46,9 @@ function AuthRedirect() {
 
   useEffect(() => {
     if (isLoading) return;
-
     const inAuthGroup = segments[0] === '(auth)';
-
-    if (!isAuthenticated && !inAuthGroup) {
-      router.replace('/(auth)/login');
-    } else if (isAuthenticated && inAuthGroup) {
+    // Only redirect authenticated users away from the old auth screens
+    if (isAuthenticated && inAuthGroup) {
       router.replace('/(tabs)');
     }
   }, [isAuthenticated, isLoading, segments, router]);

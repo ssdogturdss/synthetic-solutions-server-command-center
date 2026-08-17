@@ -1,3 +1,15 @@
+/**
+ * AuthContext — silent auto-login edition.
+ *
+ * On every app start the bootstrap sequence is:
+ *  1. Restore JWT from SecureStore → call /me to validate.
+ *  2. If JWT expired → try refresh token.
+ *  3. If refresh fails (or no tokens) → try stored email + password (auto-login).
+ *  4. If all fail → isAuthenticated stays false; Settings shows the setup prompt.
+ *
+ * The login screen is never shown automatically — the user goes straight to the
+ * app and configures credentials once via Settings if needed.
+ */
 import React, {
   createContext,
   useCallback,
@@ -10,24 +22,26 @@ import React, {
 import * as SecureStore from 'expo-secure-store';
 import { api, User, setApiTokenGetter, ApiError } from '@/lib/api';
 
-const ACCESS_KEY = 'ss_access_token';
+const ACCESS_KEY  = 'ss_access_token';
 const REFRESH_KEY = 'ss_refresh_token';
+const EMAIL_KEY   = 'ss_saved_email';
+const PASS_KEY    = 'ss_saved_password';
 
 interface AuthState {
   user: User | null;
   accessToken: string | null;
   isLoading: boolean;
   isAuthenticated: boolean;
+  savedEmail: string | null;
 }
 
 interface AuthContextValue extends AuthState {
+  /** First-time / change-credentials setup — saves creds and logs in. */
+  setupCredentials: (email: string, password: string) => Promise<void>;
+  /** Remove all stored credentials and tokens (wipe + re-prompt via Settings). */
+  clearCredentials: () => Promise<void>;
+  /** Kept for API compatibility with existing screens. */
   login: (email: string, password: string) => Promise<void>;
-  register: (
-    email: string,
-    username: string,
-    password: string,
-    displayName?: string,
-  ) => Promise<void>;
   logout: () => Promise<void>;
   refreshAccessToken: () => Promise<string | null>;
 }
@@ -35,30 +49,26 @@ interface AuthContextValue extends AuthState {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser]               = useState<User | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading]     = useState(true);
+  const [savedEmail, setSavedEmail]   = useState<string | null>(null);
   const tokenRef = useRef<string | null>(null);
 
-  // Keep ref in sync so the getter always has the latest token
   const updateToken = useCallback((token: string | null) => {
     tokenRef.current = token;
     setAccessToken(token);
   }, []);
 
-  // Wire token getter into the API client (called before every request)
   useEffect(() => {
     setApiTokenGetter(() => tokenRef.current);
   }, []);
 
-  const saveTokens = useCallback(
-    async (access: string, refresh: string) => {
-      await SecureStore.setItemAsync(ACCESS_KEY, access);
-      await SecureStore.setItemAsync(REFRESH_KEY, refresh);
-      updateToken(access);
-    },
-    [updateToken],
-  );
+  const saveTokens = useCallback(async (access: string, refresh: string) => {
+    await SecureStore.setItemAsync(ACCESS_KEY, access);
+    await SecureStore.setItemAsync(REFRESH_KEY, refresh);
+    updateToken(access);
+  }, [updateToken]);
 
   const clearTokens = useCallback(async () => {
     await SecureStore.deleteItemAsync(ACCESS_KEY);
@@ -80,69 +90,92 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [saveTokens, clearTokens]);
 
-  // Bootstrap: restore session on app start
+  // ── Bootstrap: restore / auto-login on every app start ──────────────────────
   useEffect(() => {
     let cancelled = false;
+
     (async () => {
       try {
+        // Load saved email for display in Settings
+        const email = await SecureStore.getItemAsync(EMAIL_KEY);
+        if (!cancelled) setSavedEmail(email);
+
+        // Step 1: try stored access token
         const stored = await SecureStore.getItemAsync(ACCESS_KEY);
-        if (!stored) {
-          if (!cancelled) setIsLoading(false);
-          return;
-        }
-        updateToken(stored);
-        try {
-          const me = await api.auth.me();
-          if (!cancelled) setUser(me);
-        } catch (err) {
-          if (err instanceof ApiError && err.status === 401) {
-            const fresh = await refreshAccessToken();
-            if (fresh && !cancelled) {
-              const me = await api.auth.me();
-              if (!cancelled) setUser(me);
-            }
+        if (stored) {
+          updateToken(stored);
+          try {
+            const me = await api.auth.me();
+            if (!cancelled) setUser(me);
+            return; // ✅ session restored
+          } catch (err) {
+            if (!(err instanceof ApiError && err.status === 401)) throw err;
           }
         }
+
+        // Step 2: try refresh token
+        const fresh = await refreshAccessToken();
+        if (fresh) {
+          try {
+            const me = await api.auth.me();
+            if (!cancelled) setUser(me);
+            return; // ✅ refreshed
+          } catch {
+            // fall through
+          }
+        }
+
+        // Step 3: try saved email + password (auto-login)
+        const savedPass = await SecureStore.getItemAsync(PASS_KEY);
+        const savedMail = await SecureStore.getItemAsync(EMAIL_KEY);
+        if (savedMail && savedPass) {
+          try {
+            const res = await api.auth.login({ email: savedMail, password: savedPass });
+            await saveTokens(res.accessToken, res.refreshToken);
+            if (!cancelled) setUser(res.user);
+            return; // ✅ auto-logged in
+          } catch {
+            // Wrong saved password — don't clear; let user fix in Settings
+          }
+        }
+        // No valid session — stay unauthenticated; Settings will prompt
       } catch {
-        // Silent fail — user will see login screen
+        // Ignore all errors; app opens in unauthenticated state
       } finally {
         if (!cancelled) setIsLoading(false);
       }
     })();
-    return () => {
-      cancelled = true;
-    };
-  }, [updateToken, refreshAccessToken]);
 
-  const login = useCallback(
-    async (email: string, password: string) => {
-      const res = await api.auth.login({ email, password });
-      await saveTokens(res.accessToken, res.refreshToken);
-      setUser(res.user);
-    },
-    [saveTokens],
-  );
+    return () => { cancelled = true; };
+  }, [updateToken, refreshAccessToken, saveTokens]);
 
-  const register = useCallback(
-    async (
-      email: string,
-      username: string,
-      password: string,
-      displayName?: string,
-    ) => {
-      const res = await api.auth.register({
-        email,
-        username,
-        password,
-        displayName,
-      });
-      await saveTokens(res.accessToken, res.refreshToken);
-      setUser(res.user);
-    },
-    [saveTokens],
-  );
+  // ── Public API ───────────────────────────────────────────────────────────────
+
+  /** Save credentials and log in. Called from Settings on first run or change. */
+  const setupCredentials = useCallback(async (email: string, password: string) => {
+    const res = await api.auth.login({ email: email.trim().toLowerCase(), password });
+    await saveTokens(res.accessToken, res.refreshToken);
+    await SecureStore.setItemAsync(EMAIL_KEY, email.trim().toLowerCase());
+    await SecureStore.setItemAsync(PASS_KEY, password);
+    setSavedEmail(email.trim().toLowerCase());
+    setUser(res.user);
+  }, [saveTokens]);
+
+  /** Wipe everything — used in Settings "Reset" action. */
+  const clearCredentials = useCallback(async () => {
+    await clearTokens();
+    await SecureStore.deleteItemAsync(EMAIL_KEY);
+    await SecureStore.deleteItemAsync(PASS_KEY);
+    setSavedEmail(null);
+  }, [clearTokens]);
+
+  /** Alias kept for compatibility with existing screens. */
+  const login = useCallback(async (email: string, password: string) => {
+    await setupCredentials(email, password);
+  }, [setupCredentials]);
 
   const logout = useCallback(async () => {
+    // Soft logout: clear tokens but keep saved credentials so auto-login works on next start
     try {
       const refreshToken = await SecureStore.getItemAsync(REFRESH_KEY);
       await api.auth.logout(refreshToken ?? undefined);
@@ -150,19 +183,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await clearTokens();
   }, [clearTokens]);
 
-  const value = useMemo<AuthContextValue>(
-    () => ({
-      user,
-      accessToken,
-      isLoading,
-      isAuthenticated: !!user,
-      login,
-      register,
-      logout,
-      refreshAccessToken,
-    }),
-    [user, accessToken, isLoading, login, register, logout, refreshAccessToken],
-  );
+  const value = useMemo<AuthContextValue>(() => ({
+    user,
+    accessToken,
+    isLoading,
+    isAuthenticated: !!user,
+    savedEmail,
+    setupCredentials,
+    clearCredentials,
+    login,
+    logout,
+    refreshAccessToken,
+  }), [user, accessToken, isLoading, savedEmail, setupCredentials, clearCredentials, login, logout, refreshAccessToken]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

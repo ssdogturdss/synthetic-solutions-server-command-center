@@ -6,6 +6,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -22,12 +23,19 @@ import { api, Backup, Credential } from '@/lib/api';
 export default function SettingsScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { user, logout } = useAuth();
+  const { user, isAuthenticated, savedEmail, setupCredentials, clearCredentials } = useAuth();
   const { activeServer } = useServer();
   const queryClient = useQueryClient();
-  const [loggingOut, setLoggingOut] = useState(false);
 
   const topPad = Platform.OS === 'web' ? 67 : insets.top;
+
+  // Credential setup form state
+  const [editingCreds, setEditingCreds] = useState(!isAuthenticated);
+  const [credsEmail, setCredsEmail] = useState(savedEmail ?? '');
+  const [credsPassword, setCredsPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [savingCreds, setSavingCreds] = useState(false);
+  const [credsError, setCredsError] = useState<string | null>(null);
 
   const backupsQuery = useQuery({
     queryKey: ['backups', activeServer?.id],
@@ -39,26 +47,49 @@ export default function SettingsScreen() {
   const credsQuery = useQuery({
     queryKey: ['credentials'],
     queryFn: () => api.credentials.list(),
+    enabled: isAuthenticated,
   });
 
-  const handleLogout = () => {
-    Alert.alert('Sign out', 'Are you sure you want to sign out?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Sign out',
-        style: 'destructive',
-        onPress: async () => {
-          setLoggingOut(true);
-          await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-          try {
-            await logout();
+  const handleSaveCredentials = async () => {
+    if (!credsEmail.trim() || !credsPassword.trim()) {
+      setCredsError('Email and password are required.');
+      return;
+    }
+    setCredsError(null);
+    setSavingCreds(true);
+    try {
+      await setupCredentials(credsEmail.trim(), credsPassword);
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setCredsPassword('');
+      setEditingCreds(false);
+      queryClient.invalidateQueries();
+    } catch (err: unknown) {
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      setCredsError(err instanceof Error ? err.message : 'Login failed — check your credentials.');
+    } finally {
+      setSavingCreds(false);
+    }
+  };
+
+  const handleResetCredentials = () => {
+    Alert.alert(
+      'Reset credentials',
+      'This will clear your saved login and you will need to re-enter them.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Reset',
+          style: 'destructive',
+          onPress: async () => {
+            await clearCredentials();
+            setCredsEmail('');
+            setCredsPassword('');
+            setEditingCreds(true);
             queryClient.clear();
-          } finally {
-            setLoggingOut(false);
-          }
+          },
         },
-      },
-    ]);
+      ],
+    );
   };
 
   const handleDeleteCredential = (id: number, name: string) => {
@@ -86,58 +117,133 @@ export default function SettingsScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <View
-        style={[styles.header, { backgroundColor: colors.background, borderBottomColor: colors.border, paddingTop: topPad + 12 }]}
-      >
+      <View style={[styles.header, { backgroundColor: colors.background, borderBottomColor: colors.border, paddingTop: topPad + 12 }]}>
         <Text style={[styles.headerTitle, { color: colors.foreground }]}>Settings</Text>
       </View>
 
       <ScrollView
         contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 100 }]}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
-        {/* Account */}
-        <SectionLabel label="Account" colors={colors} />
+        {/* ── API Credentials ── */}
+        <SectionLabel label="API Credentials" colors={colors} />
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <View style={styles.accountRow}>
-            <View
-              style={[styles.avatar, { backgroundColor: `${colors.primary}20`, borderColor: `${colors.primary}40` }]}
-            >
-              <Text style={[styles.avatarText, { color: colors.primary }]}>
-                {user?.displayName?.[0] ?? user?.username?.[0]?.toUpperCase() ?? '?'}
+          {!isAuthenticated || editingCreds ? (
+            /* Setup / edit form */
+            <View style={styles.credsForm}>
+              <Text style={[styles.credsHint, { color: colors.mutedForeground }]}>
+                {isAuthenticated
+                  ? 'Update your login credentials. These are saved securely and used to auto-sign in.'
+                  : 'Enter your API server credentials. The app will sign in automatically from now on.'}
               </Text>
+
+              {credsError ? (
+                <View style={[styles.errorBox, { backgroundColor: `${colors.red}15`, borderColor: `${colors.red}35` }]}>
+                  <Feather name="alert-circle" size={13} color={colors.red} />
+                  <Text style={[styles.errorText, { color: colors.red }]}>{credsError}</Text>
+                </View>
+              ) : null}
+
+              {/* Email */}
+              <View style={styles.field}>
+                <Text style={[styles.fieldLabel, { color: colors.mutedForeground }]}>Email</Text>
+                <View style={[styles.inputRow, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                  <Feather name="mail" size={15} color={colors.mutedForeground} />
+                  <TextInput
+                    style={[styles.input, { color: colors.foreground }]}
+                    placeholder="you@example.com"
+                    placeholderTextColor={colors.mutedForeground}
+                    value={credsEmail}
+                    onChangeText={setCredsEmail}
+                    autoCapitalize="none"
+                    keyboardType="email-address"
+                    autoComplete="email"
+                  />
+                </View>
+              </View>
+
+              {/* Password */}
+              <View style={styles.field}>
+                <Text style={[styles.fieldLabel, { color: colors.mutedForeground }]}>Password</Text>
+                <View style={[styles.inputRow, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                  <Feather name="lock" size={15} color={colors.mutedForeground} />
+                  <TextInput
+                    style={[styles.input, { color: colors.foreground }]}
+                    placeholder="Password"
+                    placeholderTextColor={colors.mutedForeground}
+                    value={credsPassword}
+                    onChangeText={setCredsPassword}
+                    secureTextEntry={!showPassword}
+                    autoComplete="password"
+                    onSubmitEditing={handleSaveCredentials}
+                  />
+                  <TouchableOpacity onPress={() => setShowPassword(v => !v)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                    <Feather name={showPassword ? 'eye-off' : 'eye'} size={15} color={colors.mutedForeground} />
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              <View style={styles.credsActions}>
+                {isAuthenticated && (
+                  <TouchableOpacity
+                    style={[styles.cancelBtn, { borderColor: colors.border }]}
+                    onPress={() => { setEditingCreds(false); setCredsError(null); }}
+                  >
+                    <Text style={[styles.cancelBtnText, { color: colors.mutedForeground }]}>Cancel</Text>
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity
+                  style={[styles.saveBtn, { backgroundColor: colors.primary, opacity: savingCreds ? 0.7 : 1, flex: 1 }]}
+                  onPress={handleSaveCredentials}
+                  disabled={savingCreds}
+                >
+                  {savingCreds
+                    ? <ActivityIndicator size="small" color={colors.primaryForeground} />
+                    : <Text style={[styles.saveBtnText, { color: colors.primaryForeground }]}>
+                        {isAuthenticated ? 'Update & save' : 'Save & sign in'}
+                      </Text>
+                  }
+                </TouchableOpacity>
+              </View>
             </View>
-            <View style={styles.accountInfo}>
-              <Text style={[styles.accountName, { color: colors.foreground }]}>
-                {user?.displayName ?? user?.username}
-              </Text>
-              <Text style={[styles.accountEmail, { color: colors.mutedForeground }]}>
-                {user?.email}
-              </Text>
+          ) : (
+            /* Connected state */
+            <View style={styles.connectedBlock}>
+              <View style={[styles.connectedIcon, { backgroundColor: `${colors.primary}18`, borderColor: `${colors.primary}35` }]}>
+                <Feather name="check-circle" size={20} color={colors.primary} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.connectedTitle, { color: colors.foreground }]}>
+                  Signed in automatically
+                </Text>
+                <Text style={[styles.connectedSub, { color: colors.mutedForeground }]} numberOfLines={1}>
+                  {user?.email ?? savedEmail}
+                  {user?.role ? `  ·  ${user.role}` : ''}
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={[styles.editBtn, { borderColor: colors.border }]}
+                onPress={() => { setCredsEmail(savedEmail ?? ''); setCredsPassword(''); setEditingCreds(true); }}
+              >
+                <Feather name="edit-2" size={14} color={colors.mutedForeground} />
+              </TouchableOpacity>
             </View>
-            <View style={[styles.roleBadge, { backgroundColor: `${roleColor(user?.role ?? '')}18`, borderColor: `${roleColor(user?.role ?? '')}40` }]}>
-              <Text style={[styles.roleText, { color: roleColor(user?.role ?? '') }]}>
-                {user?.role}
-              </Text>
-            </View>
-          </View>
-          <View style={[styles.divider, { backgroundColor: colors.border }]} />
-          <TouchableOpacity
-            style={[styles.logoutBtn, { opacity: loggingOut ? 0.6 : 1 }]}
-            onPress={handleLogout}
-            disabled={loggingOut}
-            activeOpacity={0.7}
-          >
-            {loggingOut ? (
-              <ActivityIndicator size="small" color={colors.red} />
-            ) : (
-              <Feather name="log-out" size={16} color={colors.red} />
-            )}
-            <Text style={[styles.logoutText, { color: colors.red }]}>Sign out</Text>
-          </TouchableOpacity>
+          )}
+
+          {/* Reset link — always visible when connected */}
+          {isAuthenticated && !editingCreds && (
+            <>
+              <View style={[styles.divider, { backgroundColor: colors.border }]} />
+              <TouchableOpacity style={styles.resetRow} onPress={handleResetCredentials}>
+                <Feather name="trash-2" size={14} color={colors.red} />
+                <Text style={[styles.resetText, { color: colors.red }]}>Clear saved credentials</Text>
+              </TouchableOpacity>
+            </>
+          )}
         </View>
 
-        {/* Backups */}
+        {/* ── Backups ── */}
         {activeServer ? (
           <>
             <SectionLabel label={`Backups · ${activeServer.name}`} colors={colors} />
@@ -163,7 +269,7 @@ export default function SettingsScreen() {
           </>
         ) : null}
 
-        {/* Credentials */}
+        {/* ── Stored Credentials ── */}
         <SectionLabel label="Stored Credentials" colors={colors} />
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
           {credsQuery.isLoading ? (
@@ -186,7 +292,7 @@ export default function SettingsScreen() {
           )}
         </View>
 
-        {/* App info */}
+        {/* ── About ── */}
         <SectionLabel label="About" colors={colors} />
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
           <InfoRow label="App" value="Synthetic Solutions Command Center" colors={colors} />
@@ -198,10 +304,10 @@ export default function SettingsScreen() {
   );
 }
 
+// ── Sub-components ─────────────────────────────────────────────────────────────
+
 function SectionLabel({ label, colors }: { label: string; colors: ReturnType<typeof useColors> }) {
-  return (
-    <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>{label}</Text>
-  );
+  return <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>{label}</Text>;
 }
 
 function InfoRow({ label, value, colors, last }: { label: string; value: string; colors: ReturnType<typeof useColors>; last?: boolean }) {
@@ -219,7 +325,6 @@ function BackupItem({ backup, colors, last }: { backup: Backup; colors: ReturnTy
       ? `${(backup.sizeBytes / 1e9).toFixed(1)} GB`
       : `${(backup.sizeBytes / 1e6).toFixed(1)} MB`
     : null;
-
   return (
     <View style={[styles.listRow, !last && { borderBottomWidth: 1, borderBottomColor: colors.border }]}>
       <View style={[styles.rowIcon, { backgroundColor: `${colors.amber}15`, borderColor: `${colors.amber}30` }]}>
@@ -251,6 +356,8 @@ function CredentialItem({ credential, colors, last, onDelete }: { credential: Cr
   );
 }
 
+// ── Styles ────────────────────────────────────────────────────────────────────
+
 const styles = StyleSheet.create({
   container: { flex: 1 },
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingBottom: 14, borderBottomWidth: 1 },
@@ -258,17 +365,34 @@ const styles = StyleSheet.create({
   scroll: { padding: 16, gap: 8 },
   sectionLabel: { fontFamily: 'Inter_500Medium', fontSize: 11, textTransform: 'uppercase', letterSpacing: 1, marginTop: 12, marginBottom: 4, paddingHorizontal: 4 },
   card: { borderRadius: 14, borderWidth: 1, padding: 16, gap: 12 },
-  accountRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  avatar: { width: 46, height: 46, borderRadius: 14, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  avatarText: { fontFamily: 'Inter_700Bold', fontSize: 18 },
-  accountInfo: { flex: 1 },
-  accountName: { fontFamily: 'Inter_600SemiBold', fontSize: 15 },
-  accountEmail: { fontFamily: 'Inter_400Regular', fontSize: 12 },
-  roleBadge: { borderRadius: 8, borderWidth: 1, paddingHorizontal: 8, paddingVertical: 3 },
-  roleText: { fontFamily: 'Inter_600SemiBold', fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.5 },
+
+  // Credentials — connected state
+  connectedBlock: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  connectedIcon: { width: 40, height: 40, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  connectedTitle: { fontFamily: 'Inter_600SemiBold', fontSize: 14 },
+  connectedSub: { fontFamily: 'Inter_400Regular', fontSize: 12, marginTop: 1 },
+  editBtn: { width: 34, height: 34, borderRadius: 9, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+
+  // Credentials — form
+  credsForm: { gap: 12 },
+  credsHint: { fontFamily: 'Inter_400Regular', fontSize: 13, lineHeight: 18 },
+  errorBox: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 8, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 8 },
+  errorText: { fontFamily: 'Inter_400Regular', fontSize: 12, flex: 1 },
+  field: { gap: 5 },
+  fieldLabel: { fontFamily: 'Inter_500Medium', fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.8 },
+  inputRow: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 10, borderWidth: 1, paddingHorizontal: 13, paddingVertical: 11 },
+  input: { flex: 1, fontFamily: 'Inter_400Regular', fontSize: 14, padding: 0 },
+  credsActions: { flexDirection: 'row', gap: 8 },
+  cancelBtn: { borderRadius: 10, borderWidth: 1, paddingHorizontal: 16, height: 42, alignItems: 'center', justifyContent: 'center' },
+  cancelBtnText: { fontFamily: 'Inter_500Medium', fontSize: 14 },
+  saveBtn: { borderRadius: 10, height: 42, alignItems: 'center', justifyContent: 'center' },
+  saveBtnText: { fontFamily: 'Inter_600SemiBold', fontSize: 14 },
+
+  // Reset
+  resetRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  resetText: { fontFamily: 'Inter_400Regular', fontSize: 13 },
+
   divider: { height: 1, marginHorizontal: -16 },
-  logoutBtn: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  logoutText: { fontFamily: 'Inter_500Medium', fontSize: 14 },
   emptyRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   emptyText: { fontFamily: 'Inter_400Regular', fontSize: 13 },
   listRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
