@@ -5,6 +5,10 @@
 
 let _baseUrl = '';
 let _getToken: (() => string | null) | null = null;
+/** Registered by AuthContext — called when a 401 is received to silently refresh. */
+let _refreshToken: (() => Promise<string | null>) | null = null;
+/** Prevents concurrent refresh storms: only one refresh in-flight at a time. */
+let _refreshPromise: Promise<string | null> | null = null;
 
 export function setApiBaseUrl(url: string) {
   _baseUrl = url;
@@ -12,6 +16,11 @@ export function setApiBaseUrl(url: string) {
 
 export function setApiTokenGetter(getter: () => string | null) {
   _getToken = getter;
+}
+
+/** Register the refresh callback from AuthContext so api.ts can auto-recover 401s. */
+export function setApiTokenRefresher(refresher: () => Promise<string | null>) {
+  _refreshToken = refresher;
 }
 
 export class ApiError extends Error {
@@ -25,14 +34,9 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(
-  path: string,
-  options: RequestInit = {},
-): Promise<T> {
-  const token = _getToken?.();
+async function doFetch(path: string, options: RequestInit, token: string | null) {
   const url = `${_baseUrl}${path}`;
-
-  const res = await fetch(url, {
+  return fetch(url, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
@@ -40,6 +44,30 @@ async function request<T>(
       ...(options.headers as Record<string, string> | undefined),
     },
   });
+}
+
+async function request<T>(
+  path: string,
+  options: RequestInit = {},
+): Promise<T> {
+  // Skip auto-refresh for auth endpoints to avoid infinite loops
+  const isAuthEndpoint = path.startsWith('/api/auth/');
+
+  let token = _getToken?.() ?? null;
+  let res = await doFetch(path, options, token);
+
+  // On 401, attempt a silent token refresh once, then retry the original request
+  if (res.status === 401 && !isAuthEndpoint && _refreshToken) {
+    // Deduplicate concurrent refresh attempts
+    if (!_refreshPromise) {
+      _refreshPromise = _refreshToken().finally(() => { _refreshPromise = null; });
+    }
+    const fresh = await _refreshPromise;
+    if (fresh) {
+      // Retry the original request with the new token
+      res = await doFetch(path, options, fresh);
+    }
+  }
 
   if (!res.ok) {
     let body: unknown;

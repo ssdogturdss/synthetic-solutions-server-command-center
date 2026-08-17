@@ -20,7 +20,7 @@ import React, {
   useState,
 } from 'react';
 import * as SecureStore from 'expo-secure-store';
-import { api, User, setApiTokenGetter, ApiError } from '@/lib/api';
+import { api, User, setApiTokenGetter, setApiTokenRefresher, ApiError } from '@/lib/api';
 
 const ACCESS_KEY  = 'ss_access_token';
 const REFRESH_KEY = 'ss_refresh_token';
@@ -64,7 +64,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     setApiTokenGetter(() => tokenRef.current);
-  }, []);
+    setApiTokenRefresher(() => refreshAccessToken());
+  }, [refreshAccessToken]);
 
   const saveTokens = useCallback(async (access: string, refresh: string) => {
     await SecureStore.setItemAsync(ACCESS_KEY, access);
