@@ -29,3 +29,54 @@ export function mergeDiscoveredServers(
   const subnetOnly = subnetResults.filter((s) => !mdnsIpSet.has(s.ip));
   return [...mdnsResults, ...subnetOnly];
 }
+
+/**
+ * Upsert an incoming mDNS server into an existing list.
+ *
+ * mDNS browsers can fire `resolved` events multiple times for the same IP
+ * (e.g. when the agent restarts and re-advertises with updated metadata such
+ * as a new management hostname).  A plain "skip if already seen" guard
+ * silently discards those updates; this function applies them instead.
+ *
+ * Behaviour:
+ * - If `incoming.ip` is not in `prev`, append it → `isNew: true`.
+ * - If `incoming.ip` is already present and the entry is identical, return
+ *   the original array reference unchanged → `isNew: false` (no re-render).
+ * - If `incoming.ip` is already present but the metadata changed, replace
+ *   the existing entry in-place → `isNew: false` (silent update, no haptic).
+ *
+ * @param prev     Current mDNS list held in state.
+ * @param incoming Freshly resolved server from the mDNS browser callback.
+ * @returns        `{ list, isNew }` — `list` is the updated array; `isNew`
+ *                 is `true` only when the IP was not previously known (so the
+ *                 caller can decide whether to trigger a haptic).
+ */
+export function upsertMdnsServer(
+  prev: DiscoveredServer[],
+  incoming: DiscoveredServer,
+): { list: DiscoveredServer[]; isNew: boolean } {
+  const idx = prev.findIndex((s) => s.ip === incoming.ip);
+
+  // Brand-new IP — append.
+  if (idx === -1) {
+    return { list: [...prev, incoming], isNew: true };
+  }
+
+  // Already known — check whether any field changed.
+  const existing = prev[idx];
+  const unchanged =
+    existing.displayName === incoming.displayName &&
+    existing.management?.host === incoming.management?.host &&
+    existing.management?.port === incoming.management?.port &&
+    existing.management?.scheme === incoming.management?.scheme;
+
+  if (unchanged) {
+    // Return the original reference so React skips an unnecessary re-render.
+    return { list: prev, isNew: false };
+  }
+
+  // Metadata changed — replace in-place and return a new array.
+  const updated = [...prev];
+  updated[idx] = incoming;
+  return { list: updated, isNew: false };
+}

@@ -8,10 +8,11 @@
  *  4. Empty inputs — any combination of empty arrays is handled gracefully
  *  5. Metadata     — when the same IP arrives via both sources, mDNS metadata
  *                    is preserved (not the subnet-scan metadata)
+ *  6. upsertMdnsServer — re-advertisement updates metadata instead of being dropped
  */
 
 import { describe, it, expect } from 'vitest';
-import { mergeDiscoveredServers } from './discoveryMerge';
+import { mergeDiscoveredServers, upsertMdnsServer } from './discoveryMerge';
 import type { DiscoveredServer } from './networkScan';
 
 // ---------------------------------------------------------------------------
@@ -176,5 +177,123 @@ describe('metadata precedence', () => {
     const bEntry = result.find((s) => s.ip === serverB.ip);
     expect(bEntry).toBeDefined();
     expect(bEntry?.management?.host).toBe('b-subnet.example.com');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 6. upsertMdnsServer — re-advertisement updates stored metadata
+// ---------------------------------------------------------------------------
+
+describe('upsertMdnsServer', () => {
+  // ── 6a. New IP ──────────────────────────────────────────────────────────
+
+  it('appends a brand-new IP to an empty list', () => {
+    const { list, isNew } = upsertMdnsServer([], serverA);
+
+    expect(list).toHaveLength(1);
+    expect(list[0]).toBe(serverA);
+    expect(isNew).toBe(true);
+  });
+
+  it('appends a brand-new IP to a non-empty list', () => {
+    const { list, isNew } = upsertMdnsServer([serverA], serverB);
+
+    expect(list).toHaveLength(2);
+    expect(list[1]).toBe(serverB);
+    expect(isNew).toBe(true);
+  });
+
+  // ── 6b. Re-advertisement with updated metadata ───────────────────────────
+
+  it('updates the management host when the same IP re-advertises with a new host', () => {
+    const updated: DiscoveredServer = {
+      ip: serverA.ip,
+      management: { host: 'a-new.example.com', port: 443, scheme: 'https' },
+    };
+
+    const { list, isNew } = upsertMdnsServer([serverA], updated);
+
+    expect(list).toHaveLength(1);
+    expect(list[0].management?.host).toBe('a-new.example.com');
+    expect(isNew).toBe(false);
+  });
+
+  it('updates the management port when the same IP re-advertises with a new port', () => {
+    const updated: DiscoveredServer = {
+      ip: serverA.ip,
+      management: { host: 'a.example.com', port: 8443, scheme: 'https' },
+    };
+
+    const { list, isNew } = upsertMdnsServer([serverA], updated);
+
+    expect(list[0].management?.port).toBe(8443);
+    expect(isNew).toBe(false);
+  });
+
+  it('updates the management scheme when the same IP re-advertises with a new scheme', () => {
+    const updated: DiscoveredServer = {
+      ip: serverA.ip,
+      management: { host: 'a.example.com', port: 443, scheme: 'http' },
+    };
+
+    const { list, isNew } = upsertMdnsServer([serverA], updated);
+
+    expect(list[0].management?.scheme).toBe('http');
+    expect(isNew).toBe(false);
+  });
+
+  it('updates the displayName when the same IP re-advertises with a new name', () => {
+    const initial: DiscoveredServer = { ip: '192.168.1.10', displayName: 'Old Name' };
+    const updated: DiscoveredServer = { ip: '192.168.1.10', displayName: 'New Name' };
+
+    const { list, isNew } = upsertMdnsServer([initial], updated);
+
+    expect(list[0].displayName).toBe('New Name');
+    expect(isNew).toBe(false);
+  });
+
+  it('replaces only the re-advertised entry and leaves others untouched', () => {
+    const updated: DiscoveredServer = {
+      ip: serverA.ip,
+      management: { host: 'a-new.example.com', port: 443, scheme: 'https' },
+    };
+
+    const { list } = upsertMdnsServer([serverA, serverB], updated);
+
+    expect(list).toHaveLength(2);
+    expect(list[0].management?.host).toBe('a-new.example.com'); // updated
+    expect(list[1]).toBe(serverB);                               // untouched
+  });
+
+  // ── 6c. Identical re-advertisement — no unnecessary re-render ───────────
+
+  it('returns the original array reference when the re-advertisement is identical', () => {
+    const prev = [serverA];
+    const { list, isNew } = upsertMdnsServer(prev, { ...serverA });
+
+    // Same reference → React can bail out of re-rendering.
+    expect(list).toBe(prev);
+    expect(isNew).toBe(false);
+  });
+
+  // ── 6d. UI projection — mergeDiscoveredServers reflects updated mDNS state ──
+
+  it('reflects a fresh management endpoint in the merged list shown to the UI', () => {
+    const updatedA: DiscoveredServer = {
+      ip: serverA.ip,
+      management: { host: 'a-refreshed.example.com', port: 9443, scheme: 'https' },
+    };
+
+    // Simulate: mDNS state is upserted first, then merged with subnet results.
+    const { list: mdnsState } = upsertMdnsServer([serverA], updatedA);
+    const merged = mergeDiscoveredServers(mdnsState, [serverA_subnet, serverC]);
+
+    // The merged list must show the refreshed endpoint, not the stale one.
+    const entry = merged.find((s) => s.ip === serverA.ip);
+    expect(entry?.management?.host).toBe('a-refreshed.example.com');
+    expect(entry?.management?.port).toBe(9443);
+
+    // Subnet entry for the same IP must still be suppressed.
+    expect(merged.filter((s) => s.ip === serverA.ip)).toHaveLength(1);
   });
 });

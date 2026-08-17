@@ -21,7 +21,7 @@ import { useServer } from '@/context/ServerContext';
 import { api, Server } from '@/lib/api';
 import { scanSubnet, isWifiConnected, type DiscoveredServer } from '@/lib/networkScan';
 import { startMdnsDiscovery } from '@/lib/mdnsDiscovery';
-import { mergeDiscoveredServers } from '@/lib/discoveryMerge';
+import { mergeDiscoveredServers, upsertMdnsServer } from '@/lib/discoveryMerge';
 
 type Step = 'form' | 'creating' | 'code' | 'waiting' | 'success';
 
@@ -73,9 +73,11 @@ export default function EnrollScreen() {
     // mDNS: results appear in < 1 second on development builds; no-op on Expo Go.
     mdnsCleanupRef.current = startMdnsDiscovery((server) => {
       setMdnsDiscovered((prev) => {
-        if (prev.some((s) => s.ip === server.ip)) return prev;
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-        return [...prev, server];
+        const { list, isNew } = upsertMdnsServer(prev, server);
+        if (isNew) {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        }
+        return list;
       });
     });
     // Subnet scan: slower fallback (up to ~30 s) for networks that block mDNS.
@@ -97,9 +99,11 @@ export default function EnrollScreen() {
     setMdnsDiscovered([]);
     mdnsCleanupRef.current = startMdnsDiscovery((server) => {
       setMdnsDiscovered((prev) => {
-        if (prev.some((s) => s.ip === server.ip)) return prev;
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-        return [...prev, server];
+        const { list, isNew } = upsertMdnsServer(prev, server);
+        if (isNew) {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        }
+        return list;
       });
     });
 
