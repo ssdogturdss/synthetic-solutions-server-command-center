@@ -20,7 +20,7 @@ import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
 import { useColors } from '@/hooks/useColors';
 import { useServer } from '@/context/ServerContext';
-import { api, GitHubRepo, GitHubBranch, GitHubStatus } from '@/lib/api';
+import { api, GitHubRepo, GitHubBranch, GitHubStatus, Server } from '@/lib/api';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -28,12 +28,13 @@ export default function GitHubScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { activeServer } = useServer();
+  const { activeServer, setActiveServer } = useServer();
   const queryClient = useQueryClient();
   const [patToken, setPatToken] = useState('');
   const [showPat, setShowPat] = useState(false);
   const [showDeploy, setShowDeploy] = useState<GitHubRepo | null>(null);
   const [selectedBranch, setSelectedBranch] = useState('');
+  const [selectedServer, setSelectedServer] = useState<Server | null>(null);
   const topPad = Platform.OS === 'web' ? 67 : insets.top;
 
   const statusQuery = useQuery({
@@ -57,6 +58,11 @@ export default function GitHubScreen() {
     enabled: !!showDeploy,
   });
 
+  const serversQuery = useQuery({
+    queryKey: ['servers'],
+    queryFn: () => api.servers.list(),
+  });
+
   const connectPat = useMutation({
     mutationFn: () => api.github.connectPat(patToken),
     onSuccess: () => {
@@ -77,9 +83,8 @@ export default function GitHubScreen() {
   });
 
   const deployMutation = useMutation({
-    mutationFn: async ({ repo, branch }: { repo: GitHubRepo; branch: string }) => {
-      if (!activeServer) throw new Error('No server selected');
-      return api.applications.create(activeServer.id, {
+    mutationFn: async ({ repo, branch, server }: { repo: GitHubRepo; branch: string; server: Server }) => {
+      return api.applications.create(server.id, {
         name: repo.name,
         source: {
           type: 'github',
@@ -89,10 +94,19 @@ export default function GitHubScreen() {
         deploymentType: 'docker',
       });
     },
-    onSuccess: () => {
+    onSuccess: (result, variables) => {
       setShowDeploy(null);
+      // Make the deploy target the active server so deploy-progress can poll it
+      setActiveServer(variables.server);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      router.push('/apps');
+      router.push({
+        pathname: '/apps/deploy-progress',
+        params: {
+          jobId: result.jobId,
+          appId: result.application.id,
+          appName: result.application.name,
+        },
+      });
     },
   });
 
@@ -188,8 +202,12 @@ export default function GitHubScreen() {
                 key={repo.id}
                 repo={repo}
                 colors={colors}
-                canDeploy={!!activeServer}
-                onDeploy={() => { setShowDeploy(repo); setSelectedBranch(repo.defaultBranch); }}
+                canDeploy={!!serversQuery.data?.length}
+                onDeploy={() => {
+                  setShowDeploy(repo);
+                  setSelectedBranch(repo.defaultBranch);
+                  setSelectedServer(activeServer ?? serversQuery.data?.[0] ?? null);
+                }}
               />
             ))}
           </>
@@ -274,17 +292,41 @@ export default function GitHubScreen() {
               )}
             </View>
 
-            {!activeServer && (
-              <View style={[styles.noServerWarn, { backgroundColor: `${colors.amber}12`, borderColor: `${colors.amber}30` }]}>
-                <Feather name="alert-triangle" size={14} color={colors.amber} />
-                <Text style={[styles.noServerWarnText, { color: colors.amber }]}>Select a server first</Text>
-              </View>
-            )}
+            <View style={styles.field}>
+              <Text style={[styles.fieldLabel, { color: colors.mutedForeground }]}>Target Server</Text>
+              {serversQuery.isLoading ? (
+                <ActivityIndicator size="small" color={colors.primary} />
+              ) : serversQuery.data?.length ? (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                  <View style={styles.branchRow}>
+                    {serversQuery.data.map((srv) => (
+                      <TouchableOpacity
+                        key={srv.id}
+                        style={[
+                          styles.branchBtn,
+                          { borderColor: selectedServer?.id === srv.id ? colors.primary : colors.border },
+                          selectedServer?.id === srv.id && { backgroundColor: `${colors.primary}15` },
+                        ]}
+                        onPress={() => setSelectedServer(srv)}
+                      >
+                        <Feather name="server" size={12} color={selectedServer?.id === srv.id ? colors.primary : colors.mutedForeground} />
+                        <Text style={[styles.branchText, { color: selectedServer?.id === srv.id ? colors.primary : colors.foreground }]}>{srv.name}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </ScrollView>
+              ) : (
+                <View style={[styles.noServerWarn, { backgroundColor: `${colors.amber}12`, borderColor: `${colors.amber}30` }]}>
+                  <Feather name="alert-triangle" size={14} color={colors.amber} />
+                  <Text style={[styles.noServerWarnText, { color: colors.amber }]}>No servers available — add one first</Text>
+                </View>
+              )}
+            </View>
 
             <TouchableOpacity
-              style={[styles.deployBtn, { backgroundColor: colors.primary, opacity: (!activeServer || deployMutation.isPending) ? 0.5 : 1 }]}
-              onPress={() => showDeploy && deployMutation.mutate({ repo: showDeploy, branch: selectedBranch })}
-              disabled={!activeServer || deployMutation.isPending}
+              style={[styles.deployBtn, { backgroundColor: colors.primary, opacity: (!selectedServer || deployMutation.isPending) ? 0.5 : 1 }]}
+              onPress={() => showDeploy && selectedServer && deployMutation.mutate({ repo: showDeploy, branch: selectedBranch, server: selectedServer })}
+              disabled={!selectedServer || deployMutation.isPending}
             >
               {deployMutation.isPending ? (
                 <ActivityIndicator size="small" color="#000" />
