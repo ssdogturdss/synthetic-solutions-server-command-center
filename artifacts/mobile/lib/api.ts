@@ -336,6 +336,59 @@ export interface AuditEvent {
   createdAt: string;
 }
 
+// ─── File manager types ───────────────────────────────────────────────────────
+
+export interface FileEntry {
+  name: string;
+  path: string;
+  isDirectory: boolean;
+  isFile: boolean;
+  isSymlink: boolean;
+  size: number | null;
+  mtime: string | null;
+  mode: number | null;
+  mime: string | null;
+  isText: boolean;
+  isProtected: boolean;
+}
+
+export interface FileListResult {
+  path: string;
+  items: FileEntry[];
+  isProtected: boolean;
+}
+
+export interface FileReadResult {
+  path: string;
+  content: string;
+  size: number;
+  mtime: string | null;
+  mime: string | null;
+  isText: boolean;
+}
+
+export interface FileSearchResult {
+  path: string;
+  query: string;
+  results: string[];
+}
+
+// ─── Log viewer types ─────────────────────────────────────────────────────────
+
+export interface LogLine {
+  line: string;
+  severity: string;
+  ts?: string;
+}
+
+export interface LogResult {
+  source: string;
+  lines: LogLine[];
+  service?: string;
+  containerId?: string;
+  type?: string;
+}
+
 // ─── API client ───────────────────────────────────────────────────────────────
 
 export const api = {
@@ -462,6 +515,90 @@ export const api = {
       if (params?.limit) qs.set('limit', String(params.limit));
       if (params?.serverId) qs.set('serverId', String(params.serverId));
       return request<AuditEvent[]>(`/api/audit?${qs}`);
+    },
+  },
+
+  files: {
+    list: (serverId: number, path: string) =>
+      request<FileListResult>(`/api/servers/${serverId}/files?path=${encodeURIComponent(path)}`),
+
+    read: (serverId: number, path: string) =>
+      request<FileReadResult>(`/api/servers/${serverId}/files/read?path=${encodeURIComponent(path)}`),
+
+    search: (serverId: number, dirPath: string, q: string) =>
+      request<FileSearchResult>(
+        `/api/servers/${serverId}/files/search?path=${encodeURIComponent(dirPath)}&q=${encodeURIComponent(q)}`,
+      ),
+
+    write: (serverId: number, path: string, content: string, confirmed = false) =>
+      request<{ ok: boolean; path: string }>(`/api/servers/${serverId}/files/write`, {
+        method: 'POST',
+        body: JSON.stringify({ path, content, confirmed }),
+      }),
+
+    mkdir: (serverId: number, path: string) =>
+      request<{ ok: boolean; path: string }>(`/api/servers/${serverId}/files/mkdir`, {
+        method: 'POST',
+        body: JSON.stringify({ path }),
+      }),
+
+    delete: (serverId: number, path: string, confirmed = false) =>
+      request<{ ok: boolean; path: string }>(`/api/servers/${serverId}/files/delete`, {
+        method: 'POST',
+        body: JSON.stringify({ path, confirmed }),
+      }),
+
+    rename: (serverId: number, from: string, to: string) =>
+      request<{ ok: boolean; from: string; to: string }>(`/api/servers/${serverId}/files/rename`, {
+        method: 'POST',
+        body: JSON.stringify({ from, to }),
+      }),
+
+    copy: (serverId: number, from: string, to: string, confirmed = false) =>
+      request<{ ok: boolean; from: string; to: string }>(`/api/servers/${serverId}/files/copy`, {
+        method: 'POST',
+        body: JSON.stringify({ from, to, confirmed }),
+      }),
+  },
+
+  logs: {
+    system: (serverId: number, params?: { lines?: number; unit?: string; since?: string }) => {
+      const qs = new URLSearchParams();
+      if (params?.lines) qs.set('lines', String(params.lines));
+      if (params?.unit) qs.set('unit', params.unit);
+      if (params?.since) qs.set('since', params.since);
+      return request<LogResult>(`/api/servers/${serverId}/logs/system?${qs}`);
+    },
+
+    service: (serverId: number, name: string, params?: { lines?: number }) => {
+      const qs = new URLSearchParams();
+      if (params?.lines) qs.set('lines', String(params.lines));
+      return request<LogResult>(
+        `/api/servers/${serverId}/logs/service/${encodeURIComponent(name)}?${qs}`,
+      );
+    },
+
+    docker: (serverId: number, containerId: string, params?: { lines?: number }) => {
+      const qs = new URLSearchParams();
+      if (params?.lines) qs.set('lines', String(params.lines));
+      return request<LogResult>(
+        `/api/servers/${serverId}/logs/docker/${encodeURIComponent(containerId)}?${qs}`,
+      );
+    },
+
+    nginx: (serverId: number, params?: { type?: 'access' | 'error'; lines?: number }) => {
+      const qs = new URLSearchParams();
+      if (params?.type) qs.set('type', params.type);
+      if (params?.lines) qs.set('lines', String(params.lines));
+      return request<LogResult>(`/api/servers/${serverId}/logs/nginx?${qs}`);
+    },
+
+    vm: (serverId: number, vmName: string, params?: { lines?: number }) => {
+      const qs = new URLSearchParams();
+      if (params?.lines) qs.set('lines', String(params.lines));
+      return request<LogResult>(
+        `/api/servers/${serverId}/logs/vm/${encodeURIComponent(vmName)}?${qs}`,
+      );
     },
   },
 };

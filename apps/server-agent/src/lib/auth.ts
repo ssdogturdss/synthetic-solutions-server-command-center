@@ -22,6 +22,14 @@ function getStoredTokenHash(): string | null {
   return null;
 }
 
+/** Standalone token check used by the WebSocket upgrade handler. */
+export function checkAgentToken(token: string | undefined): boolean {
+  if (!token) return false;
+  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+  const storedHash = getStoredTokenHash();
+  return !!storedHash && tokenHash === storedHash;
+}
+
 export function agentAuthMiddleware(
   req: Request,
   res: Response,

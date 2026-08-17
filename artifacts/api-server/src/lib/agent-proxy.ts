@@ -363,3 +363,56 @@ export function sendAgentError(
     res.status(502).json({ error: "Agent communication error" });
   }
 }
+
+// ─── WebSocket proxy ──────────────────────────────────────────────────────────
+
+/**
+ * Open an authenticated WebSocket connection to the agent's terminal endpoint.
+ *
+ * Applies the same SSRF and scheme protections as `fetchAgent`:
+ *  - Socket is pinned to the pre-validated `resolvedIp` (DNS rebinding prevention).
+ *  - Hostname is used for TLS SNI / certificate verification.
+ *  - `http` scheme rejected in production.
+ */
+export async function connectAgentWs(
+  server: OwnedServer,
+): Promise<import("ws").WebSocket> {
+  const { WebSocket } = await import("ws");
+
+  const safeScheme = (server.scheme ?? "https").toLowerCase();
+
+  if (safeScheme !== "https" && safeScheme !== "http") {
+    throw new AgentError(500, `Invalid agent scheme: ${server.scheme}`);
+  }
+  if (safeScheme === "http" && process.env["NODE_ENV"] !== "development") {
+    throw new AgentError(
+      500,
+      "Agent WebSocket requires HTTPS in production — re-enroll the server with an HTTPS endpoint",
+    );
+  }
+
+  const wsProto = safeScheme === "https" ? "wss" : "ws";
+  const url = `${wsProto}://${server.host}:${server.port}/terminal`;
+
+  const resolvedIp = server.resolvedIp;
+  const family: 4 | 6 = net.isIPv6(resolvedIp) ? 6 : 4;
+
+  return new Promise<import("ws").WebSocket>((resolve, reject) => {
+    const wsOptions = {
+      headers: { "x-agent-token": server.agentToken ?? "" },
+      // Pin socket to the SSRF-validated IP; hostname still used for TLS SNI.
+      lookup: (
+        _hostname: string,
+        _opts: unknown,
+        callback: (err: Error | null, addresses: Array<{ address: string; family: number }>) => void,
+      ) => {
+        callback(null, [{ address: resolvedIp, family }]);
+      },
+      handshakeTimeout: 10_000,
+    };
+    const ws = new WebSocket(url, wsOptions as unknown as import("ws").ClientOptions);
+
+    ws.once("open", () => resolve(ws));
+    ws.once("error", (err) => reject(new AgentError(502, `Cannot connect to agent terminal: ${err.message}`)));
+  });
+}

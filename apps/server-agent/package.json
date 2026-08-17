@@ -27,7 +27,8 @@
     "express-rate-limit": "^7.5.1",
     "helmet": "^8.1.0",
     "uuid": "^11.1.0",
-    "node-cron": "^3.0.3"
+    "node-cron": "^3.0.3",
+    "zod": "^3.25.0"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",

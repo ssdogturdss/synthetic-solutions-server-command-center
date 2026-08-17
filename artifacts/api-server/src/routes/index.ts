@@ -11,6 +11,8 @@ import backupsRouter from "./backups";
 import credentialsRouter from "./credentials";
 import dockerRouter from "./docker";
 import systemRouter from "./system";
+import filesRouter from "./files";
+import logsRouter from "./logs";
 
 const router: IRouter = Router();
 
@@ -26,5 +28,7 @@ router.use(backupsRouter);
 router.use(credentialsRouter);
 router.use(dockerRouter);
 router.use(systemRouter);
+router.use(filesRouter);
+router.use(logsRouter);
 
 export default router;

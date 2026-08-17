@@ -81,32 +81,29 @@ export default function ControlScreen() {
     {
       id: 'terminal',
       title: 'Terminal',
-      subtitle: 'SSH shell — coming in next update',
+      subtitle: 'Interactive bash shell session',
       icon: 'terminal',
       color: colors.green,
       route: '/terminal',
-      available: false,
-      comingSoon: true,
+      available: !!activeServer && activeServer.status === 'ONLINE',
     },
     {
       id: 'files',
       title: 'File Manager',
-      subtitle: 'Browse & manage server files',
+      subtitle: 'Browse, edit & manage server files',
       icon: 'folder',
       color: colors.amber,
       route: '/files',
-      available: false,
-      comingSoon: true,
+      available: !!activeServer && activeServer.status === 'ONLINE',
     },
     {
       id: 'logs',
       title: 'Log Viewer',
-      subtitle: 'Real-time system & service logs',
+      subtitle: 'System, Docker, NGINX & service logs',
       icon: 'file-text',
       color: colors.red,
       route: '/logs',
-      available: false,
-      comingSoon: true,
+      available: !!activeServer && activeServer.status === 'ONLINE',
     },
   ];
 
@@ -214,12 +211,7 @@ export default function ControlScreen() {
             <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
               AVAILABLE NOW
             </Text>
-            {sections.filter((s) => !s.comingSoon).map(renderSection)}
-
-            <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
-              COMING SOON
-            </Text>
-            {sections.filter((s) => s.comingSoon).map(renderSection)}
+            {sections.map(renderSection)}
           </>
         )}
       </ScrollView>

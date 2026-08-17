@@ -5,6 +5,7 @@ import dockerRouter from "./docker.js";
 import kvmRouter from "./kvm.js";
 import nginxRouter from "./nginx.js";
 import filesRouter from "./files.js";
+import logsRouter from "./logs.js";
 import firewallRouter from "./firewall.js";
 import sshRouter from "./ssh.js";
 
@@ -16,6 +17,7 @@ router.use(dockerRouter);
 router.use(kvmRouter);
 router.use(nginxRouter);
 router.use(filesRouter);
+router.use(logsRouter);
 router.use(firewallRouter);
 router.use(sshRouter);
 
