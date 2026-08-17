@@ -21,6 +21,7 @@ import { useServer } from '@/context/ServerContext';
 import { api, Server } from '@/lib/api';
 import { scanSubnet, isWifiConnected, type DiscoveredServer } from '@/lib/networkScan';
 import { startMdnsDiscovery } from '@/lib/mdnsDiscovery';
+import { mergeDiscoveredServers } from '@/lib/discoveryMerge';
 
 type Step = 'form' | 'creating' | 'code' | 'waiting' | 'success';
 
@@ -226,8 +227,7 @@ export default function EnrollScreen() {
   // Merge mDNS results (shown first, appear instantly) with subnet results
   // (slower fallback).  Deduplicate by IP — mDNS entry takes precedence.
   const mdnsIpSet = new Set(mdnsDiscovered.map((s) => s.ip));
-  const subnetOnly = discovered.filter((s) => !mdnsIpSet.has(s.ip));
-  const allDiscovered = [...mdnsDiscovered, ...subnetOnly];
+  const allDiscovered = mergeDiscoveredServers(mdnsDiscovered, discovered);
 
   return (
     <KeyboardAvoidingView
