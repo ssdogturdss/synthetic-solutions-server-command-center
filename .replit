@@ -18,3 +18,10 @@ expertMode = true
 [postMerge]
 path = "scripts/post-merge.sh"
 timeoutMs = 20000
+
+[userenv]
+
+[userenv.shared]
+DISCOVERY_MGMT_HOST = "98.255.173.137"
+DISCOVERY_MGMT_PORT = "7777"
+DISCOVERY_MGMT_SCHEME = "https"
