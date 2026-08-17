@@ -42,6 +42,8 @@ interface AuthContextValue extends AuthState {
   clearCredentials: () => Promise<void>;
   /** Kept for API compatibility with existing screens. */
   login: (email: string, password: string) => Promise<void>;
+  /** Register a new account, then log in automatically. */
+  register: (email: string, username: string, password: string, displayName?: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshAccessToken: () => Promise<string | null>;
 }
@@ -174,6 +176,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await setupCredentials(email, password);
   }, [setupCredentials]);
 
+  /** Register a new account, then automatically log in. */
+  const register = useCallback(async (
+    email: string,
+    username: string,
+    password: string,
+    displayName?: string,
+  ) => {
+    const res = await api.auth.register({
+      email: email.trim().toLowerCase(),
+      username: username.trim(),
+      password,
+      displayName: displayName?.trim() || undefined,
+    });
+    await saveTokens(res.accessToken, res.refreshToken);
+    await SecureStore.setItemAsync(EMAIL_KEY, email.trim().toLowerCase());
+    await SecureStore.setItemAsync(PASS_KEY, password);
+    setSavedEmail(email.trim().toLowerCase());
+    setUser(res.user);
+  }, [saveTokens]);
+
   const logout = useCallback(async () => {
     // Soft logout: clear tokens but keep saved credentials so auto-login works on next start
     try {
@@ -192,9 +214,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setupCredentials,
     clearCredentials,
     login,
+    register,
     logout,
     refreshAccessToken,
-  }), [user, accessToken, isLoading, savedEmail, setupCredentials, clearCredentials, login, logout, refreshAccessToken]);
+  }), [user, accessToken, isLoading, savedEmail, setupCredentials, clearCredentials, login, register, logout, refreshAccessToken]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -48,30 +48,89 @@ interface ChatMessage {
   content: string;
   plan?: Plan;
   executionResults?: Array<{ operationId: string; ok: boolean; status: number }>;
+  /** Whether this message was loaded from the DB (no plan card for historical messages) */
+  historical?: boolean;
 }
+
+const WELCOME_MSG: ChatMessage = {
+  id: 'welcome',
+  role: 'assistant',
+  content: "Hi! I'm your server AI assistant. Describe what you want to do and I'll create a step-by-step plan for you to review before anything runs.",
+};
 
 export default function AssistantScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { activeServer } = useServer();
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: 'welcome',
-      role: 'assistant',
-      content: "Hi! I'm your server AI assistant. Describe what you want to do and I'll create a step-by-step plan for you to review before anything runs.",
-    },
-  ]);
+
+  const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MSG]);
+  const [conversationId, setConversationId] = useState<number | null>(null);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [loadingConversation, setLoadingConversation] = useState(true);
   const [executingPlanId, setExecutingPlanId] = useState<string | null>(null);
   const scrollRef = useRef<ScrollView>(null);
 
   const topPad = Platform.OS === 'web' ? 67 : insets.top;
 
-  const history = messages
-    .filter((m) => m.role === 'user' || m.role === 'assistant')
-    .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }));
+  // ─── Load most recent conversation on mount ───────────────────────────────
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadRecent() {
+      try {
+        const conv = await api.conversations.recent();
+        if (cancelled) return;
+        if (!conv || conv.messages.length === 0) return;
+
+        setConversationId(conv.id);
+
+        // Reconstruct chat messages from DB; display as simple user/assistant bubbles
+        const restored: ChatMessage[] = conv.messages.map((m) => ({
+          id: `db-${m.id}`,
+          role: m.role as 'user' | 'assistant',
+          content: m.content,
+          historical: true,
+        }));
+        setMessages([WELCOME_MSG, ...restored]);
+      } catch {
+        // Non-critical — just start fresh if loading fails
+      } finally {
+        if (!cancelled) setLoadingConversation(false);
+      }
+    }
+    loadRecent();
+    return () => { cancelled = true; };
+  }, []);
+
+  // ─── Helpers ──────────────────────────────────────────────────────────────
+
+  /** History array sent to the AI for context continuity */
+  const buildHistory = useCallback((): Array<{ role: 'user' | 'assistant'; content: string }> => {
+    return messages
+      .filter((m) => m.role === 'user' || m.role === 'assistant' || m.role === 'plan')
+      .map((m) => ({
+        role: (m.role === 'plan' ? 'assistant' : m.role) as 'user' | 'assistant',
+        content: m.role === 'plan' ? (m.plan?.summary ?? m.content) : m.content,
+      }));
+  }, [messages]);
+
+  /**
+   * Ensures a conversation exists in the DB. Creates one lazily on the first
+   * message if none was loaded from the server.
+   */
+  const ensureConversation = useCallback(async (firstUserMessage: string): Promise<number> => {
+    if (conversationId !== null) return conversationId;
+    const title = firstUserMessage.length > 60
+      ? firstUserMessage.slice(0, 57) + '…'
+      : firstUserMessage;
+    const conv = await api.conversations.create(title);
+    setConversationId(conv.id);
+    return conv.id;
+  }, [conversationId]);
+
+  // ─── Send message ─────────────────────────────────────────────────────────
 
   const sendMessage = useCallback(async () => {
     if (!input.trim() || !activeServer || loading) return;
@@ -82,18 +141,32 @@ export default function AssistantScreen() {
     const userMsg: ChatMessage = { id: `user-${Date.now()}`, role: 'user', content: text };
     setMessages((prev) => [...prev, userMsg]);
     setLoading(true);
-
     setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 100);
 
+    // Persist user message (fire-and-forget after getting/creating conversation)
+    let convId: number | null = null;
     try {
+      convId = await ensureConversation(text);
+      await api.conversations.addMessage(convId, 'user', text);
+    } catch {
+      // Persistence failure is non-fatal; continue with AI call
+    }
+
+    try {
+      const history = buildHistory();
       const { plan } = await api.ai.plan(activeServer.id, text, history);
 
       if (plan.clarifyQuestion) {
+        const clarifyContent = plan.clarifyQuestion!;
         setMessages((prev) => [...prev, {
           id: `clarify-${Date.now()}`,
           role: 'assistant',
-          content: plan.clarifyQuestion!,
+          content: clarifyContent,
         }]);
+        // Persist clarify response
+        if (convId !== null) {
+          api.conversations.addMessage(convId, 'assistant', clarifyContent).catch(() => {});
+        }
       } else {
         setMessages((prev) => [...prev, {
           id: `plan-${Date.now()}`,
@@ -101,6 +174,10 @@ export default function AssistantScreen() {
           content: plan.summary,
           plan,
         }]);
+        // Persist plan as assistant message with the summary for context continuity
+        if (convId !== null) {
+          api.conversations.addMessage(convId, 'assistant', plan.summary).catch(() => {});
+        }
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unknown error';
@@ -109,7 +186,9 @@ export default function AssistantScreen() {
       setLoading(false);
       setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 150);
     }
-  }, [input, activeServer, loading, history]);
+  }, [input, activeServer, loading, buildHistory, ensureConversation]);
+
+  // ─── Execute plan ─────────────────────────────────────────────────────────
 
   const executePlan = useCallback(async (msgId: string, plan: Plan) => {
     if (!activeServer) return;
@@ -118,7 +197,6 @@ export default function AssistantScreen() {
 
     for (const op of plan.operations) {
       if (op.type === 'unsupported' || op.type === 'clarify') continue;
-
       try {
         const result = await api.ai.execute(activeServer.id, op, op.destructive);
         results.push({ operationId: op.id, ok: result.ok, status: result.status });
@@ -129,9 +207,7 @@ export default function AssistantScreen() {
 
     const allOk = results.every((r) => r.ok);
     setMessages((prev) => prev.map((m) =>
-      m.id === msgId
-        ? { ...m, executionResults: results }
-        : m,
+      m.id === msgId ? { ...m, executionResults: results } : m,
     ));
     setMessages((prev) => [...prev, {
       id: `result-${Date.now()}`,
@@ -165,6 +241,15 @@ export default function AssistantScreen() {
     }
   }, [executePlan]);
 
+  // ─── New conversation ─────────────────────────────────────────────────────
+
+  const startNewConversation = useCallback(() => {
+    setMessages([WELCOME_MSG]);
+    setConversationId(null);
+  }, []);
+
+  // ─── Render ───────────────────────────────────────────────────────────────
+
   return (
     <KeyboardAvoidingView
       style={[styles.container, { backgroundColor: colors.background }]}
@@ -180,8 +265,11 @@ export default function AssistantScreen() {
           <View style={[styles.aiDot, { backgroundColor: colors.primary }]} />
           <Text style={[styles.headerTitle, { color: colors.foreground }]}>AI Assistant</Text>
         </View>
-        <TouchableOpacity onPress={() => setMessages([messages[0]])} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-          <Feather name="refresh-ccw" size={18} color={colors.mutedForeground} />
+        <TouchableOpacity
+          onPress={startNewConversation}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        >
+          <Feather name="plus-square" size={20} color={colors.mutedForeground} />
         </TouchableOpacity>
       </View>
 
@@ -189,6 +277,11 @@ export default function AssistantScreen() {
         <View style={styles.noServer}>
           <Feather name="server" size={40} color={colors.mutedForeground} />
           <Text style={[styles.noServerText, { color: colors.mutedForeground }]}>No server selected</Text>
+        </View>
+      ) : loadingConversation ? (
+        <View style={styles.noServer}>
+          <ActivityIndicator size="small" color={colors.primary} />
+          <Text style={[styles.noServerText, { color: colors.mutedForeground }]}>Loading conversation…</Text>
         </View>
       ) : (
         <>
@@ -268,7 +361,7 @@ function MessageBubble({
     );
   }
 
-  if (msg.role === 'plan' && msg.plan) {
+  if (msg.role === 'plan' && msg.plan && !msg.historical) {
     const plan = msg.plan;
     const executed = !!msg.executionResults;
     return (
@@ -369,7 +462,7 @@ function MessageBubble({
     );
   }
 
-  // assistant
+  // assistant (including plan summaries restored from DB as text bubbles)
   return (
     <View style={styles.assistantRow}>
       <View style={[styles.assistantBubble, { backgroundColor: colors.card, borderColor: colors.border }]}>

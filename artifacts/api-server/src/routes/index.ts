@@ -17,6 +17,7 @@ import nginxProxyRouter from "./nginx";
 import aiRouter from "./ai";
 import sessionsRouter from "./sessions";
 import githubRouter from "./github";
+import conversationsRouter from "./conversations";
 
 const router: IRouter = Router();
 
@@ -38,5 +39,6 @@ router.use(nginxProxyRouter);
 router.use(aiRouter);
 router.use(sessionsRouter);
 router.use(githubRouter);
+router.use(conversationsRouter);
 
 export default router;

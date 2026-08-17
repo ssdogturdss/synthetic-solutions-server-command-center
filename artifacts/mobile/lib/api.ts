@@ -456,6 +456,26 @@ export interface AiExecuteResult {
   body?: unknown;
 }
 
+// ─── Conversation types ───────────────────────────────────────────────────────
+
+export interface ConversationMessage {
+  id: number;
+  conversationId: number;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: string;
+}
+
+export interface Conversation {
+  id: number;
+  title: string;
+  createdAt: string;
+}
+
+export interface ConversationWithMessages extends Conversation {
+  messages: ConversationMessage[];
+}
+
 // ─── File manager types ───────────────────────────────────────────────────────
 
 export interface FileEntry {
@@ -795,6 +815,23 @@ export const api = {
       request<{ ok: boolean; from: string; to: string }>(`/api/servers/${serverId}/files/copy`, {
         method: 'POST',
         body: JSON.stringify({ from, to, confirmed }),
+      }),
+  },
+
+  conversations: {
+    recent: () =>
+      request<ConversationWithMessages | null>('/api/conversations/recent'),
+
+    create: (title: string) =>
+      request<Conversation>('/api/conversations', {
+        method: 'POST',
+        body: JSON.stringify({ title }),
+      }),
+
+    addMessage: (conversationId: number, role: 'user' | 'assistant', content: string) =>
+      request<ConversationMessage>(`/api/conversations/${conversationId}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({ role, content }),
       }),
   },
 
