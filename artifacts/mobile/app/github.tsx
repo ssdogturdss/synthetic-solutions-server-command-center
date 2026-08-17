@@ -173,6 +173,15 @@ export default function GitHubScreen() {
 
   const connected = statusQuery.data?.connected;
 
+  const portNum = parseInt(internalPort, 10);
+  const portError = internalPort.trim() === ''
+    ? 'Port is required'
+    : isNaN(portNum) || internalPort.trim() !== String(portNum)
+      ? 'Port must be a number'
+      : portNum < 1 || portNum > 65535
+        ? 'Port must be between 1 and 65535'
+        : null;
+
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <View style={[styles.header, { backgroundColor: colors.background, borderBottomColor: colors.border, paddingTop: topPad + 12 }]}>
@@ -376,7 +385,7 @@ export default function GitHubScreen() {
             <View style={styles.field}>
               <Text style={[styles.fieldLabel, { color: colors.mutedForeground }]}>Internal Port</Text>
               <TextInput
-                style={[styles.fieldInput, { backgroundColor: colors.background, borderColor: colors.border, color: colors.foreground }]}
+                style={[styles.fieldInput, { backgroundColor: colors.background, borderColor: portError ? colors.red : colors.border, color: colors.foreground }]}
                 placeholder="3000"
                 placeholderTextColor={colors.mutedForeground}
                 value={internalPort}
@@ -388,6 +397,9 @@ export default function GitHubScreen() {
                 keyboardType="number-pad"
                 maxLength={5}
               />
+              {portError && (
+                <Text style={[styles.fieldError, { color: colors.red }]}>{portError}</Text>
+              )}
             </View>
 
             <View style={styles.field}>
@@ -422,9 +434,9 @@ export default function GitHubScreen() {
             </View>
 
             <TouchableOpacity
-              style={[styles.deployBtn, { backgroundColor: colors.primary, opacity: (!selectedServer || deployMutation.isPending) ? 0.5 : 1 }]}
-              onPress={() => showDeploy && selectedServer && deployMutation.mutate({ repo: showDeploy, branch: selectedBranch, server: selectedServer, deploymentType: selectedDeploymentType, port: parseInt(internalPort, 10) || 3000 })}
-              disabled={!selectedServer || deployMutation.isPending}
+              style={[styles.deployBtn, { backgroundColor: colors.primary, opacity: (!selectedServer || !!portError || deployMutation.isPending) ? 0.5 : 1 }]}
+              onPress={() => showDeploy && selectedServer && !portError && deployMutation.mutate({ repo: showDeploy, branch: selectedBranch, server: selectedServer, deploymentType: selectedDeploymentType, port: portNum })}
+              disabled={!selectedServer || !!portError || deployMutation.isPending}
             >
               {deployMutation.isPending ? (
                 <ActivityIndicator size="small" color="#000" />
@@ -527,6 +539,7 @@ const styles = StyleSheet.create({
   deployBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 14, paddingVertical: 14 },
   deployBtnText: { fontFamily: 'Inter_700Bold', fontSize: 16, color: '#000' },
   modalError: { fontFamily: 'Inter_400Regular', fontSize: 13, textAlign: 'center' },
+  fieldError: { fontFamily: 'Inter_400Regular', fontSize: 12, marginTop: -4 },
   loadMoreBtn: { borderRadius: 12, borderWidth: 1, paddingVertical: 12, alignItems: 'center', justifyContent: 'center' },
   loadMoreText: { fontFamily: 'Inter_600SemiBold', fontSize: 14 },
 });
