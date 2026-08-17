@@ -45,7 +45,7 @@
  */
 
 import { Router, type IRouter } from "express";
-import { mkdir, access, rm } from "fs/promises";
+import { mkdir, access, rm, realpath, chown } from "fs/promises";
 import { join } from "path";
 import { streamCommand } from "../lib/runner.js";
 import { logger } from "../lib/logger.js";
@@ -132,6 +132,86 @@ async function cleanupContainer(containerName: string): Promise<void> {
 
 // ── Phase 1: Build + start candidate ──────────────────────────────────────────
 
+// The single safe data root for all template/app bind mounts.
+// All volume host paths must be equal to this prefix or a sub-path of it.
+// Using a single root (not a list) prevents the /home traversal class of attacks.
+const SAFE_DATA_ROOT = "/opt/data";
+
+/**
+ * Validate a proposed host path for a bind mount:
+ *  1. Must be absolute, no null bytes, no shell metacharacters.
+ *  2. Must be strictly under SAFE_DATA_ROOT (before and after symlink resolution).
+ *  3. Directory is created (mkdir -p) before realpath so resolution succeeds.
+ *  4. Resolved real path is re-checked against SAFE_DATA_ROOT to defeat symlinks.
+ */
+async function validateAndNormalizeHostPath(rawPath: string): Promise<string> {
+  if (!rawPath || typeof rawPath !== "string") throw new Error("Volume hostPath must be a non-empty string");
+  const p = rawPath.trim();
+  if (!p.startsWith("/")) throw new Error(`Volume hostPath must be absolute: ${p}`);
+  if (p.includes("..")) throw new Error(`Volume hostPath must not contain '..': ${p}`);
+  if (/[\x00;<>|&$`'"\\]/.test(p)) throw new Error(`Volume hostPath contains disallowed characters: ${p}`);
+
+  // Pre-check: syntactic containment before mkdir
+  const underRoot = p === SAFE_DATA_ROOT || p.startsWith(`${SAFE_DATA_ROOT}/`);
+  if (!underRoot) {
+    throw new Error(
+      `Volume hostPath '${p}' is outside the allowed data root '${SAFE_DATA_ROOT}'. ` +
+      `Paths must be under ${SAFE_DATA_ROOT}/<app-name>.`,
+    );
+  }
+
+  // Create directory so realpath can resolve it
+  await mkdir(p, { recursive: true });
+
+  // Post-resolution check: defeat symlinks that escape the root
+  let resolved: string;
+  try {
+    resolved = await realpath(p);
+  } catch {
+    throw new Error(`Could not resolve volume hostPath '${p}'`);
+  }
+  const resolvedUnderRoot = resolved === SAFE_DATA_ROOT || resolved.startsWith(`${SAFE_DATA_ROOT}/`);
+  if (!resolvedUnderRoot) {
+    // Remove the directory we just created to avoid leaving a footprint
+    await rm(p, { recursive: true, force: true }).catch(() => {});
+    throw new Error(
+      `Volume hostPath '${p}' resolves to '${resolved}' which is outside '${SAFE_DATA_ROOT}'. ` +
+      "Symlinks that escape the data root are not permitted.",
+    );
+  }
+
+  return resolved;
+}
+
+function validateContainerPath(rawPath: string): string {
+  if (!rawPath || typeof rawPath !== "string") throw new Error("Volume containerPath must be a non-empty string");
+  const p = rawPath.trim();
+  if (!p.startsWith("/")) throw new Error(`Volume containerPath must be absolute: ${p}`);
+  if (p.includes("..")) throw new Error(`Volume containerPath must not contain '..': ${p}`);
+  if (/[\x00;<>|&$`'"\\]/.test(p)) throw new Error(`Volume containerPath contains disallowed characters: ${p}`);
+  return p;
+}
+
+const ENV_KEY_RE = /^[A-Z_][A-Z0-9_]*$/i;
+
+function buildEnvArgs(envVars: Record<string, string>): string[] {
+  const args: string[] = [];
+  const entries = Object.entries(envVars);
+  if (entries.length > 64) throw new Error("Too many env vars (max 64)");
+  for (const [k, v] of entries) {
+    if (!ENV_KEY_RE.test(k)) throw new Error(`Invalid env var key: ${k}`);
+    if (v.includes("\x00")) throw new Error(`Env var ${k} contains null bytes`);
+    // Pass each env var as a separate spawn argument — no shell expansion possible
+    args.push("--env", `${k}=${v}`);
+  }
+  return args;
+}
+
+interface DeployVolume {
+  hostPath: string;
+  containerPath: string;
+}
+
 interface DeployPayload {
   appId: number;
   deploymentId: number;
@@ -142,6 +222,17 @@ interface DeployPayload {
     repo?: string;
     branch?: string;
     image?: string;
+    /** Environment variables injected into the container at runtime. */
+    envVars?: Record<string, string>;
+    /** Host ↔ container bind mounts. Host paths must be under SAFE_DATA_ROOT. */
+    volumes?: DeployVolume[];
+    /**
+     * UID/GID to chown bind-mount directories to before container start.
+     * Sourced from the trusted template registry via the API server —
+     * never from raw client input. Required when the container's runtime
+     * user is not root (e.g. grafana=472, node=1000, www-data=33).
+     */
+    dataOwner?: { uid: number; gid: number };
   };
   deploymentType: string;
   containerPort?: number;
@@ -175,6 +266,50 @@ async function runDeploy(payload: DeployPayload): Promise<DeployResult> {
     await cleanupContainer(nextName);
   }
 
+  // ── Env var args ──────────────────────────────────────────────────────────
+  let envArgs: string[] = [];
+  if (source.envVars && Object.keys(source.envVars).length > 0) {
+    try {
+      envArgs = buildEnvArgs(source.envVars);
+    } catch (err) {
+      return { ok: false, error: `Invalid env vars: ${(err as Error).message}` };
+    }
+  }
+
+  // ── Volume mount args ─────────────────────────────────────────────────────
+  let volumeArgs: string[] = [];
+  if (source.volumes && source.volumes.length > 0) {
+    if (source.volumes.length > 16) {
+      return { ok: false, error: "Too many volume mounts (max 16)" };
+    }
+    for (const vol of source.volumes) {
+      let hostPath: string;
+      let containerPath: string;
+      try {
+        // validateAndNormalizeHostPath is async: creates dir + resolves symlinks
+        hostPath = await validateAndNormalizeHostPath(vol.hostPath);
+        containerPath = validateContainerPath(vol.containerPath);
+      } catch (err) {
+        return { ok: false, error: `Invalid volume: ${(err as Error).message}` };
+      }
+
+      // Set correct ownership so non-root container users can write their data.
+      // dataOwner comes from the trusted template registry — schema-validated above.
+      if (source.dataOwner) {
+        try {
+          await chown(hostPath, source.dataOwner.uid, source.dataOwner.gid);
+          logger.debug({ hostPath, ...source.dataOwner }, "Set bind-mount directory ownership");
+        } catch (err) {
+          // Non-fatal: log and continue — the container may still work if the
+          // image uses a volume init entrypoint or runs as root.
+          logger.warn({ err, hostPath, ...source.dataOwner }, "chown of bind-mount directory failed");
+        }
+      }
+
+      volumeArgs.push("--volume", `${hostPath}:${containerPath}`);
+    }
+  }
+
   // Common docker run args — always use OS port assignment here.
   // The preferred-port rebind (if any) is handled during finalize AFTER the
   // old container is stopped and its port binding is released.
@@ -183,6 +318,8 @@ async function runDeploy(payload: DeployPayload): Promise<DeployResult> {
     "--restart", "unless-stopped",
     "--publish", `0:${containerPort}`,
     "--label", `synthetic.app=${finalName}`,
+    ...envArgs,
+    ...volumeArgs,
   ];
 
   try {
@@ -296,6 +433,13 @@ async function runDeploy(payload: DeployPayload): Promise<DeployResult> {
 
 // ── Routes ─────────────────────────────────────────────────────────────────────
 
+// uid/gid are OS user IDs — constrain to the realistic range to prevent
+// integer overflow or clearly-invalid inputs.
+const UidGidSchema = z.object({
+  uid: z.number().int().min(0).max(65535),
+  gid: z.number().int().min(0).max(65535),
+});
+
 const DeploySchema = z.object({
   appId: z.number().int(),
   deploymentId: z.number().int(),
@@ -306,6 +450,12 @@ const DeploySchema = z.object({
     repo: z.string().optional(),
     branch: z.string().optional(),
     image: z.string().optional(),
+    envVars: z.record(z.string()).optional(),
+    volumes: z.array(z.object({
+      hostPath: z.string(),
+      containerPath: z.string(),
+    })).optional(),
+    dataOwner: UidGidSchema.optional(),
   }),
   deploymentType: z.string().default("docker"),
   containerPort: z.number().int().optional().default(3000),

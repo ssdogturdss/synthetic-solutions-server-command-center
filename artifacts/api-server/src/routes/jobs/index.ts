@@ -5,6 +5,17 @@ import { requireAuth, type AuthenticatedRequest } from "../../middlewares/auth";
 
 const router: IRouter = Router();
 
+/** Strip source.envVars from job payloads — may contain secrets (passwords, tokens). */
+function redactJobPayload(job: Record<string, unknown>): Record<string, unknown> {
+  const payload = job.payload as Record<string, unknown> | null | undefined;
+  if (!payload || typeof payload !== "object") return job;
+  const source = payload.source as Record<string, unknown> | null | undefined;
+  if (!source || typeof source !== "object") return job;
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { envVars: _omit, ...sourceRest } = source;
+  return { ...job, payload: { ...payload, source: sourceRest } };
+}
+
 // GET /api/servers/:serverId/jobs
 router.get("/servers/:serverId/jobs", requireAuth, async (req, res): Promise<void> => {
   const serverId = parseInt(Array.isArray(req.params.serverId) ? req.params.serverId[0] : req.params.serverId, 10);
@@ -15,7 +26,7 @@ router.get("/servers/:serverId/jobs", requireAuth, async (req, res): Promise<voi
     .where(eq(backgroundJobsTable.serverId, serverId))
     .orderBy(desc(backgroundJobsTable.createdAt))
     .limit(limit);
-  res.json(jobs);
+  res.json(jobs.map(redactJobPayload));
 });
 
 // GET /api/servers/:serverId/jobs/:id
@@ -28,7 +39,7 @@ router.get("/servers/:serverId/jobs/:id", requireAuth, async (req, res): Promise
     .where(and(eq(backgroundJobsTable.id, id), eq(backgroundJobsTable.serverId, serverId)))
     .limit(1);
   if (!job) { res.status(404).json({ error: "Job not found" }); return; }
-  res.json(job);
+  res.json(redactJobPayload(job));
 });
 
 export default router;

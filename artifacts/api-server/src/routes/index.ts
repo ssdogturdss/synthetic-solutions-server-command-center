@@ -20,6 +20,7 @@ import githubRouter from "./github";
 import conversationsRouter from "./conversations";
 import pushTokensRouter from "./push-tokens";
 import githubWebhookRouter from "./webhooks/github";
+import templatesRouter from "./templates";
 
 const router: IRouter = Router();
 
@@ -44,5 +45,6 @@ router.use(githubRouter);
 router.use(conversationsRouter);
 router.use(pushTokensRouter);
 router.use(githubWebhookRouter);
+router.use(templatesRouter);
 
 export default router;

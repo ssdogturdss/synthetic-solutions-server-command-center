@@ -158,6 +158,23 @@ export default function AppDetailScreen() {
           <View style={styles.statusRow}>
             <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
             <Text style={[styles.statusLabel, { color: statusColor }]}>{app.status}</Text>
+            {(app.source as { templateName?: string } | null)?.templateName && (
+              <View style={[styles.templateBadge, { backgroundColor: `${colors.purple}15`, borderColor: `${colors.purple}30` }]}>
+                <Text style={{ fontSize: 10 }}>
+                  {(app.source as { templateId?: string } | null)?.templateId === 'wordpress' ? '📝' :
+                   (app.source as { templateId?: string } | null)?.templateId === 'ghost' ? '👻' :
+                   (app.source as { templateId?: string } | null)?.templateId === 'n8n' ? '⚡' :
+                   (app.source as { templateId?: string } | null)?.templateId === 'nextcloud' ? '☁️' :
+                   (app.source as { templateId?: string } | null)?.templateId === 'grafana' ? '📊' :
+                   (app.source as { templateId?: string } | null)?.templateId === 'uptime-kuma' ? '🟢' :
+                   (app.source as { templateId?: string } | null)?.templateId === 'vaultwarden' ? '🔐' :
+                   (app.source as { templateId?: string } | null)?.templateId === 'gitea' ? '🐙' : '📦'}
+                </Text>
+                <Text style={[styles.templateBadgeText, { color: colors.purple }]}>
+                  {(app.source as { templateName?: string } | null)?.templateName}
+                </Text>
+              </View>
+            )}
           </View>
           {app.domain && (
             <View style={styles.infoRow}>
@@ -439,7 +456,12 @@ const styles = StyleSheet.create({
   moreBtn: { padding: 4 },
   content: { padding: 16, gap: 12 },
   card: { borderRadius: 14, borderWidth: 1, padding: 16, gap: 10 },
-  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+  templateBadge: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, borderWidth: 1,
+  },
+  templateBadgeText: { fontFamily: 'Inter_500Medium', fontSize: 11 },
   statusDot: { width: 10, height: 10, borderRadius: 5 },
   statusLabel: { fontFamily: 'Inter_700Bold', fontSize: 16 },
   infoRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },

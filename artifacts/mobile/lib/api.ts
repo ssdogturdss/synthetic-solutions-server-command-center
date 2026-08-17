@@ -281,6 +281,33 @@ export interface Application {
   updatedAt: string;
 }
 
+// ─── Template types ───────────────────────────────────────────────────────────
+
+export interface TemplateEnvVar {
+  key: string;
+  label: string;
+  description: string;
+  required: boolean;
+  secret: boolean;
+  default?: string;
+}
+
+export interface AppTemplate {
+  id: string;
+  name: string;
+  tagline: string;
+  description: string;
+  category: 'cms' | 'automation' | 'storage' | 'monitoring' | 'security' | 'dev' | 'productivity';
+  emoji: string;
+  color: string;
+  dockerImage: string;
+  defaultPort: number;
+  envVars: TemplateEnvVar[];
+  defaultDataDir: string;
+  containerMountPath: string;
+  notes?: string;
+}
+
 export interface WebhookInfo {
   webhookUrl: string;
   secret: string;
@@ -656,6 +683,22 @@ export const api = {
       request<{ ok: boolean; secret: string }>(`/api/servers/${serverId}/applications/${id}/webhook/regenerate`, {
         method: 'POST', body: JSON.stringify({}),
       }),
+    createFromTemplate: (serverId: number, body: {
+      name: string;
+      templateId: string;
+      envVars?: Record<string, string>;
+      dataDir?: string;
+      domain?: string;
+      enableSsl?: boolean;
+    }) =>
+      request<{ application: Application; deployment: Deployment; jobId: number }>(
+        `/api/servers/${serverId}/applications`,
+        { method: 'POST', body: JSON.stringify(body) },
+      ),
+  },
+
+  templates: {
+    list: () => request<AppTemplate[]>('/api/templates'),
   },
 
   domains: {

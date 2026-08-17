@@ -7,6 +7,8 @@ export default function AppsLayout() {
       <Stack.Screen name="new" />
       <Stack.Screen name="[id]" />
       <Stack.Screen name="deploy-progress" />
+      <Stack.Screen name="templates" />
+      <Stack.Screen name="template-deploy" />
     </Stack>
   );
 }

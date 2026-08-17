@@ -19,10 +19,31 @@ import crypto from "crypto";
 import { requireAuth, requireRole, type AuthenticatedRequest } from "../../middlewares/auth";
 import { logAuditEvent } from "../../lib/audit";
 import { getOwnedServer, fetchAgent, sendAgentError } from "../../lib/agent-proxy";
+import { getTemplate } from "../../lib/templates";
 import type { Request, Response } from "express";
 
 function generateWebhookSecret(): string {
   return crypto.randomBytes(32).toString("hex");
+}
+
+/**
+ * Strip `envVars` from a source object before returning it in API responses.
+ * env vars may contain secrets (passwords, API keys, tokens) — they are stored
+ * in the DB for redeploy use but must never be returned to clients.
+ */
+function redactSource(source: unknown): unknown {
+  if (!source || typeof source !== "object") return source;
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { envVars: _omit, ...rest } = source as Record<string, unknown>;
+  return rest;
+}
+
+function redactApp(app: Record<string, unknown>): Record<string, unknown> {
+  return { ...app, source: redactSource(app.source) };
+}
+
+function redactDeployment(dep: Record<string, unknown>): Record<string, unknown> {
+  return { ...dep, source: redactSource(dep.source) };
 }
 
 const router: IRouter = Router();
@@ -50,7 +71,7 @@ router.get("/servers/:serverId/applications", requireAuth, async (req: Request, 
   const apps = await db.select().from(applicationsTable)
     .where(eq(applicationsTable.serverId, serverId))
     .orderBy(desc(applicationsTable.updatedAt));
-  res.json(apps);
+  res.json(apps.map((a) => redactApp(a as unknown as Record<string, unknown>)));
 });
 
 // ── GET /api/servers/:serverId/applications/:id ───────────────────────────────
@@ -67,7 +88,7 @@ router.get("/servers/:serverId/applications/:id", requireAuth, async (req: Reque
     .where(and(eq(applicationsTable.id, id), eq(applicationsTable.serverId, serverId)))
     .limit(1);
   if (!app) { res.status(404).json({ error: "Application not found" }); return; }
-  res.json(app);
+  res.json(redactApp(app as unknown as Record<string, unknown>));
 });
 
 // ── POST /api/servers/:serverId/applications ──────────────────────────────────
@@ -80,12 +101,19 @@ const DeploySchema = z.object({
     repo: z.string().optional(),
     branch: z.string().optional(),
     image: z.string().optional(),
-  }),
+  }).optional(), // optional when templateId is provided
   deploymentType: z.enum(["docker", "nodejs", "python", "static", "nextjs", "react"]).default("docker"),
   domain: z.string().optional(),
   enableSsl: z.boolean().default(false),
   internalPort: z.number().int().optional(),
-});
+  // Template fields — when present the source is derived from the template registry
+  templateId: z.string().optional(),
+  envVars: z.record(z.string()).optional(),
+  dataDir: z.string().optional(),
+}).refine(
+  (data) => data.templateId || data.source,
+  { message: "Either source or templateId must be provided" },
+);
 
 router.post("/servers/:serverId/applications", requireAuth, requireRole("OWNER", "ADMIN", "OPERATOR"), async (req: Request, res: Response): Promise<void> => {
   const user = (req as AuthenticatedRequest).user;
@@ -98,35 +126,120 @@ router.post("/servers/:serverId/applications", requireAuth, requireRole("OWNER",
   const parsed = DeploySchema.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: parsed.error.message }); return; }
 
-  // The user's internalPort = the port the app listens on INSIDE the container
-  // (containerPort). After the first successful deploy, app.internalPort is
-  // overwritten with the allocated HOST port. We store the original container
-  // port in source.containerPort so redeploy can always find it.
-  const containerPort = parsed.data.internalPort ?? 3000;
-  const sourceWithMeta = {
-    ...parsed.data.source,
-    containerPort,          // preserved for redeploy (never overwritten)
-    enableSsl: parsed.data.enableSsl,
-  };
+  // ── Template resolution ────────────────────────────────────────────────────
+  // When templateId is provided, derive source, port, and env vars from the
+  // template registry. The user-supplied envVars are merged on top of defaults.
+  let resolvedSource: Record<string, unknown>;
+  let containerPort: number;
+  let deployBranch = "main";
+
+  if (parsed.data.templateId) {
+    const template = getTemplate(parsed.data.templateId);
+    if (!template) {
+      res.status(400).json({ error: `Unknown templateId: ${parsed.data.templateId}` });
+      return;
+    }
+
+    // Server-side validation: ensure all required env vars are provided
+    const missingRequired = template.envVars
+      .filter((ev) => ev.required)
+      .filter((ev) => {
+        const supplied = parsed.data.envVars?.[ev.key];
+        // Accept user-supplied non-empty value or template default
+        return !supplied && !ev.default;
+      });
+    if (missingRequired.length > 0) {
+      res.status(400).json({
+        error: `Missing required template fields: ${missingRequired.map((ev) => ev.label).join(", ")}`,
+        missingKeys: missingRequired.map((ev) => ev.key),
+      });
+      return;
+    }
+
+    // Merge user-supplied env var values with template defaults
+    const mergedEnvVars: Record<string, string> = {};
+    for (const ev of template.envVars) {
+      const userVal = parsed.data.envVars?.[ev.key];
+      const defaultVal = ev.default;
+      if (userVal !== undefined && userVal !== "") {
+        mergedEnvVars[ev.key] = userVal;
+      } else if (defaultVal !== undefined) {
+        mergedEnvVars[ev.key] = defaultVal;
+      }
+    }
+    // Also pass through any extra env vars the user supplied (not in template)
+    for (const [k, v] of Object.entries(parsed.data.envVars ?? {})) {
+      if (!(k in mergedEnvVars)) mergedEnvVars[k] = v;
+    }
+
+    containerPort = template.defaultPort;
+    // NOTE: volumes are not set here — they're added after the app record is
+    // created so we can use the app ID to derive a unique, isolated host path.
+    // See the "Patch source with derived volume path" block below.
+
+    resolvedSource = {
+      type: "docker",
+      image: template.dockerImage,
+      containerPort,
+      enableSsl: parsed.data.enableSsl,
+      envVars: mergedEnvVars,
+      // dataOwner instructs the agent to chown the data dir before mounting.
+      // Comes from the trusted template registry — never from user-supplied input.
+      ...(template.dataOwner ? { dataOwner: template.dataOwner } : {}),
+      // Store template metadata in source for display purposes (never used by agent)
+      templateId: template.id,
+      templateName: template.name,
+      containerMountPath: template.containerMountPath,
+    };
+  } else {
+    // Manual deploy — use the provided source directly
+    const src = parsed.data.source!;
+    containerPort = parsed.data.internalPort ?? 3000;
+    deployBranch = src.branch ?? "main";
+    resolvedSource = {
+      ...src,
+      containerPort,
+      enableSsl: parsed.data.enableSsl,
+    };
+  }
 
   const [app] = await db.insert(applicationsTable).values({
     serverId,
     name: parsed.data.name,
     domain: parsed.data.domain,
-    deploymentType: parsed.data.deploymentType,
-    source: sourceWithMeta,
+    deploymentType: parsed.data.deploymentType ?? "docker",
+    source: resolvedSource, // volumes patched below for templates
     // internalPort starts as the container port; overwritten to hostPort after first deploy
     internalPort: containerPort,
     status: "DEPLOYING",
     webhookSecret: generateWebhookSecret(),
     autoDeploy: false,
-    deployBranch: parsed.data.source.branch ?? "main",
+    deployBranch,
   }).returning();
+
+  // ── Patch source with derived volume path (templates only) ─────────────────
+  // The host data path is derived server-side from (serverId, appId) so that:
+  //  a) Each application gets a unique, isolated directory.
+  //  b) No client-supplied path can reach another app's data.
+  // We update the source after insert so we have the app ID available.
+  if (parsed.data.templateId && (resolvedSource as Record<string, unknown>).containerMountPath) {
+    const containerMountPath = (resolvedSource as Record<string, unknown>).containerMountPath as string;
+    // Derived path: /opt/data/<serverId>/<appId> — immutable, never user-controlled
+    const derivedHostPath = `/opt/data/${serverId}/${app.id}`;
+    resolvedSource = {
+      ...(resolvedSource as Record<string, unknown>),
+      volumes: [{ hostPath: derivedHostPath, containerPath: containerMountPath }],
+    };
+    // Persist the updated source (with volumes) back to the DB
+    await db.update(applicationsTable)
+      .set({ source: resolvedSource })
+      .where(eq(applicationsTable.id, app.id));
+  }
 
   const [deployment] = await db.insert(deploymentsTable).values({
     applicationId: app.id,
     serverId,
-    source: sourceWithMeta,
+    source: resolvedSource,
     triggeredBy: user.sub,
     status: "QUEUED",
   }).returning();
@@ -139,8 +252,8 @@ router.post("/servers/:serverId/applications", requireAuth, requireRole("OWNER",
       applicationId: app.id,
       deploymentId: deployment.id,
       name: parsed.data.name,
-      source: sourceWithMeta,
-      deploymentType: parsed.data.deploymentType,
+      source: resolvedSource,
+      deploymentType: parsed.data.deploymentType ?? "docker",
       domain: parsed.data.domain,
       enableSsl: parsed.data.enableSsl,
       // Pass containerPort explicitly; no preferredHostPort on first deploy
@@ -161,7 +274,11 @@ router.post("/servers/:serverId/applications", requireAuth, requireRole("OWNER",
   }
 
   await logAuditEvent({ userId: user.sub, serverId, action: "application.deploy", targetType: "application", targetId: String(app.id), req });
-  res.status(201).json({ application: app, deployment, jobId: job.id });
+  res.status(201).json({
+    application: redactApp(app as unknown as Record<string, unknown>),
+    deployment: redactDeployment(deployment as unknown as Record<string, unknown>),
+    jobId: job.id,
+  });
 });
 
 // ── GET /api/servers/:serverId/applications/:id/deployments ──────────────────
@@ -185,7 +302,7 @@ router.get("/servers/:serverId/applications/:id/deployments", requireAuth, async
     .where(eq(deploymentsTable.applicationId, app.id))
     .orderBy(desc(deploymentsTable.createdAt))
     .limit(20);
-  res.json(deployments);
+  res.json(deployments.map((d) => redactDeployment(d as unknown as Record<string, unknown>)));
 });
 
 // ── POST /api/servers/:serverId/applications/:id/:action ─────────────────────

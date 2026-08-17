@@ -127,6 +127,13 @@ export default function AppsScreen() {
         </TouchableOpacity>
         <Text style={[styles.headerTitle, { color: colors.foreground }]}>Applications</Text>
         <TouchableOpacity
+          style={[styles.templateBtn, { backgroundColor: `${colors.primary}18`, borderColor: `${colors.primary}40` }]}
+          onPress={() => router.push('/apps/templates')}
+        >
+          <Feather name="grid" size={14} color={colors.primary} />
+          <Text style={[styles.templateBtnText, { color: colors.primary }]}>Templates</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
           style={[styles.deployBtn, { backgroundColor: colors.primary }]}
           onPress={() => router.push('/apps/new')}
         >
@@ -178,6 +185,11 @@ const styles = StyleSheet.create({
   },
   backBtn: { padding: 2 },
   headerTitle: { flex: 1, fontFamily: 'Inter_600SemiBold', fontSize: 17 },
+  templateBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 5,
+    paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10, borderWidth: 1,
+  },
+  templateBtnText: { fontFamily: 'Inter_600SemiBold', fontSize: 12 },
   deployBtn: {
     flexDirection: 'row', alignItems: 'center', gap: 5,
     paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10,
