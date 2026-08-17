@@ -11,7 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
@@ -33,13 +33,14 @@ export default function EnrollScreen() {
   const queryClient = useQueryClient();
   const { setActiveServer } = useServer();
 
+  const params = useLocalSearchParams<{ host?: string; port?: string; scheme?: string; name?: string }>();
   const [step, setStep] = useState<Step>('form');
 
-  // Form state
-  const [name, setName] = useState('');
-  const [host, setHost] = useState('');
-  const [port, setPort] = useState('7777');
-  const [scheme, setScheme] = useState<'https' | 'http'>('https');
+  // Form state — seeded from URL params when navigating from the Servers tab discovery panel
+  const [name, setName] = useState(params.name ?? '');
+  const [host, setHost] = useState(params.host ?? '');
+  const [port, setPort] = useState(params.port ?? '7777');
+  const [scheme, setScheme] = useState<'https' | 'http'>(params.scheme === 'http' ? 'http' : 'https');
   const [formError, setFormError] = useState<string | null>(null);
 
   // Enrollment state
