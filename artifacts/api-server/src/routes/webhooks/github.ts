@@ -82,7 +82,8 @@ router.post(
   webhookRateLimit,
   // Parse raw body for HMAC verification (express.json() comes after signature check)
   async (req, res): Promise<void> => {
-    const appId = parseInt(req.params.appId, 10);
+    const appIdParam = Array.isArray(req.params.appId) ? req.params.appId[0] : req.params.appId;
+    const appId = parseInt(appIdParam, 10);
     if (isNaN(appId)) {
       res.status(400).json({ error: "Invalid appId" });
       return;

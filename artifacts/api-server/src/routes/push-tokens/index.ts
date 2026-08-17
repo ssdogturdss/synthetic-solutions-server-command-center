@@ -119,7 +119,7 @@ router.get("/push-tokens/prefs", requireAuth, async (req, res): Promise<void> =>
 
 // PATCH /api/push-tokens/:token — update preferences for a specific token
 router.patch("/push-tokens/:token", requireAuth, async (req, res): Promise<void> => {
-  const token = req.params.token;
+  const token = Array.isArray(req.params.token) ? req.params.token[0] : req.params.token;
   const userId = (req as AuthenticatedRequest).user.sub;
 
   const parsed = PrefsSchema.safeParse(req.body);
@@ -167,7 +167,7 @@ router.patch("/push-tokens/prefs/all", requireAuth, async (req, res): Promise<vo
 
 // DELETE /api/push-tokens/:token — unregister a token
 router.delete("/push-tokens/:token", requireAuth, async (req, res): Promise<void> => {
-  const token = req.params.token;
+  const token = Array.isArray(req.params.token) ? req.params.token[0] : req.params.token;
   const userId = (req as AuthenticatedRequest).user.sub;
 
   await db
