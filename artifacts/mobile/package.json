@@ -8,7 +8,8 @@
     "build": "node scripts/build.js",
     "serve": "node server/serve.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "lint:no-tests-in-app": "node scripts/check-no-tests-in-app.js",
+    "test": "node scripts/check-no-tests-in-app.js && vitest run"
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",
