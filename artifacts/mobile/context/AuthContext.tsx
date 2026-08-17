@@ -5,7 +5,13 @@
  *  1. Restore JWT from SecureStore → call /me to validate.
  *  2. If JWT expired → try refresh token.
  *  3. If refresh fails (or no tokens) → try stored email + password (auto-login).
- *  4. If all fail → isAuthenticated stays false; Settings shows the setup prompt.
+ *  4. If all fail → try server-managed ADMIN_AUTO_LOGIN as last resort.
+ *  5. If everything fails → isAuthenticated stays false; Settings shows setup prompt.
+ *
+ * Mid-session recovery (token expires while app is open):
+ *  The 401 handler in api.ts calls refreshAccessToken(). If the refresh token
+ *  is also dead (e.g. server DB was reset), refreshAccessToken() silently tries
+ *  ADMIN_AUTO_LOGIN before giving up, so the user never sees a 401 banner.
  *
  * The login screen is never shown automatically — the user goes straight to the
  * app and configures credentials once via Settings if needed.
@@ -87,8 +93,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await saveTokens(pair.accessToken, pair.refreshToken);
       return pair.accessToken;
     } catch {
+      // Refresh token rejected (session deleted, DB reset, etc.) — wipe stale tokens
       await clearTokens();
-      return null;
+      // Silent fallback: try server-managed auto-login so the user never sees a
+      // 401 banner mid-session. The 401 handler in api.ts will retry the original
+      // request with the new token if this succeeds.
+      try {
+        const res = await api.auth.autoLogin();
+        await saveTokens(res.accessToken, res.refreshToken);
+        setUser(res.user);
+        return res.accessToken;
+      } catch {
+        // ADMIN_AUTO_LOGIN disabled (403) or server unreachable — stay logged out
+        return null;
+      }
     }
   }, [saveTokens, clearTokens]);
 
