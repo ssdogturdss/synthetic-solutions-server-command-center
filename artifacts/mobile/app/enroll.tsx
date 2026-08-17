@@ -21,7 +21,7 @@ import { useServer } from '@/context/ServerContext';
 import { api, Server } from '@/lib/api';
 import { scanSubnet, isWifiConnected, type DiscoveredServer } from '@/lib/networkScan';
 import { startMdnsDiscovery } from '@/lib/mdnsDiscovery';
-import { mergeDiscoveredServers, upsertMdnsServer } from '@/lib/discoveryMerge';
+import { mergeDiscoveredServers, upsertMdnsServer, removeMdnsServer } from '@/lib/discoveryMerge';
 import { resolvePrefilledName } from '@/lib/enrollHelpers';
 
 type Step = 'form' | 'creating' | 'code' | 'waiting' | 'success';
@@ -72,15 +72,23 @@ export default function EnrollScreen() {
   // Auto-start mDNS + subnet scan on mount
   useEffect(() => {
     // mDNS: results appear in < 1 second on development builds; no-op on Expo Go.
-    mdnsCleanupRef.current = startMdnsDiscovery((server) => {
-      setMdnsDiscovered((prev) => {
-        const { list, isNew } = upsertMdnsServer(prev, server);
-        if (isNew) {
-          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-        }
-        return list;
-      });
-    });
+    mdnsCleanupRef.current = startMdnsDiscovery(
+      (server) => {
+        setMdnsDiscovered((prev) => {
+          const { list, isNew } = upsertMdnsServer(prev, server);
+          if (isNew) {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+          }
+          return list;
+        });
+      },
+      (ip) => {
+        // Remove from both sources so the card disappears regardless of whether
+        // the server was found via mDNS, subnet scan, or both.
+        setMdnsDiscovered((prev) => removeMdnsServer(prev, ip).list);
+        setDiscovered((prev) => removeMdnsServer(prev, ip).list);
+      },
+    );
     // Subnet scan: slower fallback (up to ~30 s) for networks that block mDNS.
     startScan();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -98,15 +106,23 @@ export default function EnrollScreen() {
     // Restart mDNS browser on rescan (no-op on Expo Go / web).
     mdnsCleanupRef.current?.();
     setMdnsDiscovered([]);
-    mdnsCleanupRef.current = startMdnsDiscovery((server) => {
-      setMdnsDiscovered((prev) => {
-        const { list, isNew } = upsertMdnsServer(prev, server);
-        if (isNew) {
-          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-        }
-        return list;
-      });
-    });
+    mdnsCleanupRef.current = startMdnsDiscovery(
+      (server) => {
+        setMdnsDiscovered((prev) => {
+          const { list, isNew } = upsertMdnsServer(prev, server);
+          if (isNew) {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+          }
+          return list;
+        });
+      },
+      (ip) => {
+        // Remove from both sources so the card disappears regardless of whether
+        // the server was found via mDNS, subnet scan, or both.
+        setMdnsDiscovered((prev) => removeMdnsServer(prev, ip).list);
+        setDiscovered((prev) => removeMdnsServer(prev, ip).list);
+      },
+    );
 
     setDiscovered([]);
     setScanProgress({ checked: 0, total: 254 });

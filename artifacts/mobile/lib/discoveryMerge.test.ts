@@ -12,7 +12,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { mergeDiscoveredServers, upsertMdnsServer } from './discoveryMerge';
+import { mergeDiscoveredServers, upsertMdnsServer, removeMdnsServer } from './discoveryMerge';
 import type { DiscoveredServer } from './networkScan';
 
 // ---------------------------------------------------------------------------
@@ -299,7 +299,134 @@ describe('upsertMdnsServer', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 7. Burst / rapid-fire upserts — many events for multiple IPs in quick
+// 7. removeMdnsServer — entry is removed when mDNS signals departure
+// ---------------------------------------------------------------------------
+
+describe('removeMdnsServer', () => {
+  // ── 7a. Basic removal ────────────────────────────────────────────────────
+
+  it('removes the matching IP from a single-entry list', () => {
+    const { list, wasPresent } = removeMdnsServer([serverA], serverA.ip);
+
+    expect(list).toHaveLength(0);
+    expect(wasPresent).toBe(true);
+  });
+
+  it('removes only the matching IP and leaves other entries untouched', () => {
+    const { list, wasPresent } = removeMdnsServer([serverA, serverB, serverC], serverA.ip);
+
+    expect(list).toHaveLength(2);
+    expect(list.map((s) => s.ip)).toEqual([serverB.ip, serverC.ip]);
+    expect(wasPresent).toBe(true);
+  });
+
+  it('removes an entry from the middle of the list', () => {
+    const { list, wasPresent } = removeMdnsServer([serverA, serverB, serverC], serverB.ip);
+
+    expect(list).toHaveLength(2);
+    expect(list[0].ip).toBe(serverA.ip);
+    expect(list[1].ip).toBe(serverC.ip);
+    expect(wasPresent).toBe(true);
+  });
+
+  it('removes the last entry from a multi-entry list', () => {
+    const { list, wasPresent } = removeMdnsServer([serverA, serverB], serverB.ip);
+
+    expect(list).toHaveLength(1);
+    expect(list[0]).toBe(serverA);
+    expect(wasPresent).toBe(true);
+  });
+
+  // ── 7b. IP not present — no mutation, stable reference ──────────────────
+
+  it('returns the original array reference when the IP is not found', () => {
+    const prev = [serverA, serverB];
+    const { list, wasPresent } = removeMdnsServer(prev, '10.0.0.99');
+
+    expect(list).toBe(prev);
+    expect(wasPresent).toBe(false);
+  });
+
+  it('returns wasPresent=false and the original ref on an empty list', () => {
+    const prev: DiscoveredServer[] = [];
+    const { list, wasPresent } = removeMdnsServer(prev, serverA.ip);
+
+    expect(list).toBe(prev);
+    expect(wasPresent).toBe(false);
+  });
+
+  // ── 7c. Removed server no longer appears in the merged list ─────────────
+
+  it('is absent from the merged list after removal from both mDNS and subnet lists', () => {
+    // Simulate: mDNS found serverA and serverB; serverA also appeared via
+    // subnet scan; then serverA goes offline.
+    // The UI removes serverA's IP from BOTH lists on mDNS departure, so no
+    // card should remain regardless of the source.
+    const mdnsInitial = [serverA, serverB];
+    const { list: mdnsAfter } = removeMdnsServer(mdnsInitial, serverA.ip);
+
+    // Also remove from the subnet list (mirrors enroll.tsx onLost behaviour).
+    const subnetInitial: DiscoveredServer[] = [serverA_subnet, serverC];
+    const { list: subnetAfter } = removeMdnsServer(subnetInitial, serverA.ip);
+
+    const merged = mergeDiscoveredServers(mdnsAfter, subnetAfter);
+
+    // serverA must not appear at all — removed from both sources.
+    expect(merged.map((s) => s.ip)).not.toContain(serverA.ip);
+
+    // serverB (mDNS) and serverC (subnet-only) are unaffected.
+    expect(merged).toHaveLength(2);
+    expect(merged.map((s) => s.ip)).toContain(serverB.ip);
+    expect(merged.map((s) => s.ip)).toContain(serverC.ip);
+  });
+
+  it('does not affect other entries when removing one from a long list', () => {
+    const many: DiscoveredServer[] = Array.from({ length: 8 }, (_, i) => ({
+      ip: `192.168.1.${i + 1}`,
+    }));
+
+    const { list } = removeMdnsServer(many, '192.168.1.4');
+
+    expect(list).toHaveLength(7);
+    expect(list.map((s) => s.ip)).not.toContain('192.168.1.4');
+    // All other IPs must be present.
+    for (let i = 1; i <= 8; i++) {
+      if (i === 4) continue;
+      expect(list.map((s) => s.ip)).toContain(`192.168.1.${i}`);
+    }
+  });
+
+  // ── 7d. Sequential removals ──────────────────────────────────────────────
+
+  it('removes all entries one by one, ending with an empty list', () => {
+    let state: DiscoveredServer[] = [serverA, serverB, serverC];
+
+    ({ list: state } = removeMdnsServer(state, serverB.ip));
+    expect(state).toHaveLength(2);
+
+    ({ list: state } = removeMdnsServer(state, serverA.ip));
+    expect(state).toHaveLength(1);
+
+    ({ list: state } = removeMdnsServer(state, serverC.ip));
+    expect(state).toHaveLength(0);
+  });
+
+  it('is idempotent — removing the same IP twice does not throw or corrupt state', () => {
+    let state: DiscoveredServer[] = [serverA, serverB];
+
+    const { list: after1, wasPresent: wp1 } = removeMdnsServer(state, serverA.ip);
+    expect(wp1).toBe(true);
+
+    const { list: after2, wasPresent: wp2 } = removeMdnsServer(after1, serverA.ip);
+    expect(wp2).toBe(false);
+    expect(after2).toBe(after1); // stable reference — no mutation
+    expect(after2).toHaveLength(1);
+    expect(after2[0].ip).toBe(serverB.ip);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 8. Burst / rapid-fire upserts — many events for multiple IPs in quick
 //    succession must produce a consistent, deduplicated final list.
 // ---------------------------------------------------------------------------
 

@@ -35,11 +35,6 @@ config.resolver.blockList = [
   /node_modules\/\.pnpm\/_tmp_.*/,
   // Package-specific tmp dirs created during install (e.g. expo-application_tmp_NNN)
   /node_modules\/\.pnpm\/.*_tmp_\d+.*/,
-  // Vite's internal Node.js module runner uses dynamic import(filepath) which
-  // Metro cannot transform. Block vite/dist/node so it is never pulled into an
-  // Expo web bundle. Vite is a build tool for the web-admin — not for Metro.
-  /node_modules\/\.pnpm\/vite@[^/]+\/node_modules\/vite\/dist\/node\/.*/,
-  /node_modules\/vite\/dist\/node\/.*/,
 ];
 
 module.exports = config;

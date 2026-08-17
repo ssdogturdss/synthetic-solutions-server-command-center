@@ -11,6 +11,32 @@
 import type { DiscoveredServer } from './networkScan';
 
 /**
+ * Remove a server from the mDNS list by IP address.
+ *
+ * Called when the mDNS browser fires an `unresolved` event signalling that a
+ * previously-advertised service has gone offline.  When the IP is not present
+ * in `prev` the original array reference is returned unchanged so React skips
+ * an unnecessary re-render.
+ *
+ * @param prev  Current mDNS list held in state.
+ * @param ip    IP address of the server that has departed.
+ * @returns     `{ list, wasPresent }` — `list` is the updated array (same
+ *              reference when `ip` was not found); `wasPresent` is `true` when
+ *              an entry was actually removed.
+ */
+export function removeMdnsServer(
+  prev: DiscoveredServer[],
+  ip: string,
+): { list: DiscoveredServer[]; wasPresent: boolean } {
+  const idx = prev.findIndex((s) => s.ip === ip);
+  if (idx === -1) {
+    return { list: prev, wasPresent: false };
+  }
+  const updated = prev.filter((s) => s.ip !== ip);
+  return { list: updated, wasPresent: true };
+}
+
+/**
  * Merge two discovery result sets, deduplicating by IP address.
  *
  * - Entries in `mdnsResults` appear first (faster, higher-quality metadata).
