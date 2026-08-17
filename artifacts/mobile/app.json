@@ -17,13 +17,19 @@
       "supportsTablet": false,
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "Synthetic Solutions scans your local WiFi network to discover nearby server agents.",
+        "NSBonjourServices": ["_synthetic-agent._tcp"],
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
         }
       }
     },
     "android": {
-      "usesCleartextTraffic": true
+      "usesCleartextTraffic": true,
+      "permissions": [
+        "android.permission.CHANGE_WIFI_MULTICAST_STATE",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.ACCESS_WIFI_STATE"
+      ]
     },
     "web": {
       "favicon": "./assets/images/icon.png"

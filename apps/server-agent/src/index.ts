@@ -1,6 +1,7 @@
 import { createServer } from "http";
 import express from "express";
 import { WebSocketServer } from "ws";
+import { Bonjour } from "bonjour-service";
 import app from "./app.js";
 import { logger } from "./lib/logger.js";
 import { checkAgentToken } from "./lib/auth.js";
@@ -64,6 +65,49 @@ if (DISCOVERY_PORT !== null) {
   });
 }
 
+// ── mDNS / Bonjour advertisement ─────────────────────────────────────────────
+// Advertise _synthetic-agent._tcp on the local network so mobile clients can
+// discover this agent instantly (< 1 s) without scanning the entire /24 subnet.
+//
+// TXT records carry the management endpoint when configured, matching the same
+// metadata the subnet-probe /healthz response returns.  The subnet probe stays
+// as a fallback for networks that filter multicast (e.g. some enterprise WiFi).
+//
+// Set MDNS_DISABLED=true to opt out of advertisement entirely.
+const MDNS_DISABLED = process.env.MDNS_DISABLED === "true";
+
+let bonjourInstance: InstanceType<typeof Bonjour> | null = null;
+
+if (!MDNS_DISABLED && DISCOVERY_PORT !== null) {
+  try {
+    bonjourInstance = new Bonjour();
+
+    const txt: Record<string, string> = {};
+    if (MGMT_HOST) {
+      txt.mgmt_host = MGMT_HOST;
+      txt.mgmt_port = String(MGMT_PORT);
+      txt.mgmt_scheme = MGMT_SCHEME;
+    }
+
+    bonjourInstance.publish({
+      name: `Synthetic Agent on ${process.env.HOSTNAME ?? "server"}`,
+      type: "synthetic-agent",
+      protocol: "tcp",
+      port: DISCOVERY_PORT,
+      txt,
+    });
+
+    logger.info(
+      { type: "_synthetic-agent._tcp", port: DISCOVERY_PORT, mgmtConfigured: !!MGMT_HOST },
+      "mDNS advertisement started",
+    );
+  } catch (err) {
+    // Non-fatal: avahi/mDNS may be unavailable in some environments.
+    // The subnet-probe fallback continues to work normally.
+    logger.warn({ err }, "mDNS advertisement failed to start (subnet probe still active)");
+  }
+}
+
 const httpServer = createServer(app);
 
 // ── WebSocket terminal ────────────────────────────────────────────────────────
@@ -102,6 +146,9 @@ httpServer.listen(PORT, BIND, () => {
 
 const shutdown = (signal: string) => {
   logger.info({ signal }, "Shutting down");
+  if (bonjourInstance) {
+    try { bonjourInstance.unpublishAll(); bonjourInstance.destroy(); } catch { /* ignore */ }
+  }
   httpServer.close(() => process.exit(0));
 };
 

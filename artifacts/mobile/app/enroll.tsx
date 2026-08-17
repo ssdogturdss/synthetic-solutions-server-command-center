@@ -20,6 +20,7 @@ import { useColors } from '@/hooks/useColors';
 import { useServer } from '@/context/ServerContext';
 import { api, Server } from '@/lib/api';
 import { scanSubnet, isWifiConnected, type DiscoveredServer } from '@/lib/networkScan';
+import { startMdnsDiscovery } from '@/lib/mdnsDiscovery';
 
 type Step = 'form' | 'creating' | 'code' | 'waiting' | 'success';
 
@@ -49,8 +50,10 @@ export default function EnrollScreen() {
   const [scanState, setScanState] = useState<'idle' | 'scanning' | 'done'>('idle');
   const [scanProgress, setScanProgress] = useState({ checked: 0, total: 254 });
   const [discovered, setDiscovered] = useState<DiscoveredServer[]>([]);
+  const [mdnsDiscovered, setMdnsDiscovered] = useState<DiscoveredServer[]>([]);
   const [hasWifi, setHasWifi] = useState(true);
   const cancelRef = useRef({ cancelled: false });
+  const mdnsCleanupRef = useRef<(() => void) | null>(null);
 
   // Polling
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -59,12 +62,22 @@ export default function EnrollScreen() {
   useEffect(() => {
     return () => {
       cancelRef.current.cancelled = true;
+      mdnsCleanupRef.current?.();
       if (pollRef.current) clearInterval(pollRef.current);
     };
   }, []);
 
-  // Auto-start scan on mount
+  // Auto-start mDNS + subnet scan on mount
   useEffect(() => {
+    // mDNS: results appear in < 1 second on development builds; no-op on Expo Go.
+    mdnsCleanupRef.current = startMdnsDiscovery((server) => {
+      setMdnsDiscovered((prev) => {
+        if (prev.some((s) => s.ip === server.ip)) return prev;
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        return [...prev, server];
+      });
+    });
+    // Subnet scan: slower fallback (up to ~30 s) for networks that block mDNS.
     startScan();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -77,6 +90,17 @@ export default function EnrollScreen() {
     cancelRef.current.cancelled = true;
     const myToken = { cancelled: false };
     cancelRef.current = myToken;
+
+    // Restart mDNS browser on rescan (no-op on Expo Go / web).
+    mdnsCleanupRef.current?.();
+    setMdnsDiscovered([]);
+    mdnsCleanupRef.current = startMdnsDiscovery((server) => {
+      setMdnsDiscovered((prev) => {
+        if (prev.some((s) => s.ip === server.ip)) return prev;
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        return [...prev, server];
+      });
+    });
 
     setDiscovered([]);
     setScanProgress({ checked: 0, total: 254 });
@@ -199,6 +223,12 @@ export default function EnrollScreen() {
     ? scanProgress.checked / scanProgress.total
     : 0;
 
+  // Merge mDNS results (shown first, appear instantly) with subnet results
+  // (slower fallback).  Deduplicate by IP — mDNS entry takes precedence.
+  const mdnsIpSet = new Set(mdnsDiscovered.map((s) => s.ip));
+  const subnetOnly = discovered.filter((s) => !mdnsIpSet.has(s.ip));
+  const allDiscovered = [...mdnsDiscovered, ...subnetOnly];
+
   return (
     <KeyboardAvoidingView
       style={[styles.root, { backgroundColor: colors.background }]}
@@ -265,7 +295,7 @@ export default function EnrollScreen() {
                   )}
                 </View>
 
-                {/* Progress bar while scanning */}
+                {/* Progress bar while scanning (subnet probe) */}
                 {scanState === 'scanning' && (
                   <View style={styles.scanProgressWrap}>
                     <View style={[styles.progressTrack, { backgroundColor: colors.border }]}>
@@ -277,21 +307,24 @@ export default function EnrollScreen() {
                       />
                     </View>
                     <Text style={[styles.scanProgressText, { color: colors.mutedForeground }]}>
-                      Scanning… {scanProgress.checked}/{scanProgress.total}
+                      {allDiscovered.length > 0
+                        ? `Found ${allDiscovered.length} · scanning subnet ${scanProgress.checked}/${scanProgress.total}`
+                        : `Scanning… ${scanProgress.checked}/${scanProgress.total}`}
                     </Text>
                   </View>
                 )}
 
-                {/* Discovered servers */}
-                {discovered.length > 0 && (
+                {/* Discovered servers — mDNS results first, then subnet-only results */}
+                {allDiscovered.length > 0 && (
                   <View style={styles.discoveredList}>
-                    {discovered.map((s) => {
+                    {allDiscovered.map((s) => {
                     // Cards with management metadata are tappable and pre-fill the form.
                     // Cards without management info are identification-only: they confirm
                     // an agent is running on the LAN but the cloud API server cannot reach
                     // a raw LAN IP, so we never auto-fill from them.
                     const hasMgmt = !!s.management;
                     const isSelected = hasMgmt && host === s.management!.host;
+                    const viaMdns = mdnsIpSet.has(s.ip);
 
                     if (hasMgmt) {
                       return (
@@ -318,6 +351,7 @@ export default function EnrollScreen() {
                             </Text>
                             <Text style={[styles.discoveredLabel, { color: colors.mutedForeground }]}>
                               {`${s.management!.scheme}://  ·  port ${s.management!.port}`}
+                              {viaMdns ? '  ·  ⚡ mDNS' : ''}
                             </Text>
                           </View>
                           {isSelected ? (
@@ -346,7 +380,7 @@ export default function EnrollScreen() {
                             {s.ip}
                           </Text>
                           <Text style={[styles.discoveredLabel, { color: colors.mutedForeground }]}>
-                            Agent confirmed · enter public hostname above
+                            {`Agent confirmed · enter public hostname above${viaMdns ? '  ·  ⚡ mDNS' : ''}`}
                           </Text>
                         </View>
                       </View>
@@ -355,8 +389,8 @@ export default function EnrollScreen() {
                   </View>
                 )}
 
-                {/* No-results state (only after scan finishes) */}
-                {scanState === 'done' && discovered.length === 0 && (
+                {/* No-results state (only after subnet scan finishes and mDNS found nothing) */}
+                {scanState === 'done' && allDiscovered.length === 0 && (
                   <View style={styles.noResults}>
                     <Feather name="search" size={18} color={colors.mutedForeground} />
                     <Text style={[styles.noResultsText, { color: colors.mutedForeground }]}>
