@@ -602,6 +602,8 @@ export const api = {
     logout: (refreshToken?: string) =>
       request<{ ok: boolean }>('/api/auth/logout', { method: 'POST', body: JSON.stringify({ refreshToken }) }),
     me: () => request<User>('/api/auth/me'),
+    /** Passwordless login — only works when ADMIN_AUTO_LOGIN=true on the server. */
+    autoLogin: () => request<AuthResponse>('/api/auth/auto-login', { method: 'POST' }),
   },
 
   servers: {

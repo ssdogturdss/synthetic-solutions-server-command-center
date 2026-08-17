@@ -1,88 +1,67 @@
-import { type ReactNode } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { ErrorBoundary } from '@/components/error-boundary';
-import { Toaster } from '@/components/ui/toaster';
-import { TooltipProvider } from '@/components/ui/tooltip';
-import NotFound from '@/pages/not-found';
-import {
-  Route,
-  Switch,
-  useLocation,
-  Router as WouterRouter,
-} from 'wouter';
+/**
+ * Web Admin — retired.
+ *
+ * All features have been consolidated into the Synthetic Solutions mobile app.
+ * Scan the QR code with Expo Go (iOS/Android) or open the app directly on your device.
+ */
+import { Server, Smartphone, ArrowRight } from 'lucide-react';
 
-import { AuthProvider, useAuth } from '@/hooks/use-auth';
-import { Layout } from '@/components/layout';
+const EXPO_URL = typeof window !== 'undefined'
+  ? `exp://${window.location.hostname}`
+  : '';
 
-// Pages
-import Dashboard from '@/pages/dashboard';
-import Servers from '@/pages/servers';
-import ServerDetail from '@/pages/server-detail';
-import AuditLog from '@/pages/audit-log';
-import Credentials from '@/pages/credentials';
-import Settings from '@/pages/settings';
-
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: 1,
-      refetchOnWindowFocus: false,
-    },
-  },
-});
-
-function Router() {
-  const { ready } = useAuth();
-
-  // Hold rendering until the auto-login attempt resolves so React Query hooks
-  // always fire with a valid token in localStorage rather than getting 401s.
-  if (!ready) {
-    return (
-      <div className="flex h-[100dvh] items-center justify-center bg-background">
-        <div className="flex flex-col items-center gap-3 text-muted-foreground">
-          <span className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-          <span className="text-sm">Connecting…</span>
-        </div>
+export default function App() {
+  return (
+    <div className="min-h-[100dvh] flex flex-col items-center justify-center bg-background text-foreground p-6">
+      {/* Glow */}
+      <div className="absolute inset-0 pointer-events-none overflow-hidden">
+        <div className="absolute top-[-20%] left-[-10%] w-[50%] h-[50%] rounded-full bg-primary/5 blur-[120px]" />
+        <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] rounded-full bg-primary/5 blur-[100px]" />
       </div>
-    );
-  }
 
-  return (
-    <RoutedErrorBoundary>
-      <Layout>
-        <Switch>
-          <Route path="/" component={Dashboard} />
-          <Route path="/servers" component={Servers} />
-          <Route path="/servers/:id" component={ServerDetail} />
-          <Route path="/servers/:id/:tab" component={ServerDetail} />
-          <Route path="/audit" component={AuditLog} />
-          <Route path="/credentials" component={Credentials} />
-          <Route path="/settings" component={Settings} />
-          <Route component={NotFound} />
-        </Switch>
-      </Layout>
-    </RoutedErrorBoundary>
+      <div className="relative z-10 flex flex-col items-center gap-8 max-w-md w-full text-center">
+        {/* Icon */}
+        <div className="flex items-center gap-3">
+          <div className="w-14 h-14 rounded-2xl bg-card border border-border flex items-center justify-center shadow-lg">
+            <Server className="w-7 h-7 text-primary" />
+          </div>
+          <ArrowRight className="w-5 h-5 text-muted-foreground" />
+          <div className="w-14 h-14 rounded-2xl bg-card border border-border flex items-center justify-center shadow-lg">
+            <Smartphone className="w-7 h-7 text-primary" />
+          </div>
+        </div>
+
+        {/* Heading */}
+        <div className="space-y-2">
+          <h1 className="text-2xl font-bold tracking-tight">Moved to the mobile app</h1>
+          <p className="text-muted-foreground text-sm leading-relaxed">
+            Everything from this panel — servers, terminal, logs, Docker, VMs, AI assistant,
+            credentials, audit log, and more — is now in the Synthetic Solutions mobile app.
+          </p>
+        </div>
+
+        {/* Steps */}
+        <div className="w-full bg-card border border-border rounded-xl p-5 text-left space-y-4">
+          <Step n={1} text="Download Expo Go on your iOS or Android device" />
+          <Step n={2} text="Open the mobile artifact in the Replit preview pane" />
+          <Step n={3} text="Scan the QR code — you're in, no login needed" />
+        </div>
+
+        <p className="text-xs text-muted-foreground">
+          The app authenticates automatically. No password required.
+        </p>
+      </div>
+    </div>
   );
 }
 
-function RoutedErrorBoundary({ children }: { children: ReactNode }) {
-  const [location] = useLocation();
-  return <ErrorBoundary resetKey={location}>{children}</ErrorBoundary>;
-}
-
-function App() {
+function Step({ n, text }: { n: number; text: string }) {
   return (
-    <AuthProvider>
-      <QueryClientProvider client={queryClient}>
-        <TooltipProvider>
-          <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
-            <Router />
-          </WouterRouter>
-          <Toaster />
-        </TooltipProvider>
-      </QueryClientProvider>
-    </AuthProvider>
+    <div className="flex items-start gap-3">
+      <span className="flex-shrink-0 w-6 h-6 rounded-full bg-primary/10 border border-primary/20 flex items-center justify-center text-primary text-xs font-bold">
+        {n}
+      </span>
+      <p className="text-sm text-foreground leading-snug pt-0.5">{text}</p>
+    </div>
   );
 }
-
-export default App;

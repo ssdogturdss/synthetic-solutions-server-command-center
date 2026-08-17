@@ -146,7 +146,22 @@ export default function SettingsScreen() {
         {/* ── API Credentials ── */}
         <SectionLabel label="API Credentials" colors={colors} />
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          {!isAuthenticated || editingCreds ? (
+          {/* Auto-login: server issued the token, no local credentials saved */}
+          {isAuthenticated && !savedEmail && !editingCreds ? (
+            <View style={styles.connectedBlock}>
+              <View style={[styles.connectedIcon, { backgroundColor: `${colors.primary}18`, borderColor: `${colors.primary}35` }]}>
+                <Feather name="shield" size={20} color={colors.primary} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.connectedTitle, { color: colors.foreground }]}>
+                  Signed in automatically
+                </Text>
+                <Text style={[styles.connectedSub, { color: colors.mutedForeground }]} numberOfLines={1}>
+                  Managed by server{user?.role ? `  ·  ${user.role}` : ''}
+                </Text>
+              </View>
+            </View>
+          ) : !isAuthenticated || editingCreds ? (
             /* Setup / edit form */
             <View style={styles.credsForm}>
               <Text style={[styles.credsHint, { color: colors.mutedForeground }]}>
@@ -225,7 +240,7 @@ export default function SettingsScreen() {
               </View>
             </View>
           ) : (
-            /* Connected state */
+            /* Connected state — credentials saved locally */
             <View style={styles.connectedBlock}>
               <View style={[styles.connectedIcon, { backgroundColor: `${colors.primary}18`, borderColor: `${colors.primary}35` }]}>
                 <Feather name="check-circle" size={20} color={colors.primary} />
@@ -248,8 +263,8 @@ export default function SettingsScreen() {
             </View>
           )}
 
-          {/* Reset link — always visible when connected */}
-          {isAuthenticated && !editingCreds && (
+          {/* Reset link — only shown when local credentials are saved */}
+          {isAuthenticated && !editingCreds && !!savedEmail && (
             <>
               <View style={[styles.divider, { backgroundColor: colors.border }]} />
               <TouchableOpacity style={styles.resetRow} onPress={handleResetCredentials}>
