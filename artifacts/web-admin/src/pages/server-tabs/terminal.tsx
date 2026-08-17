@@ -34,23 +34,32 @@ export default function ServerTerminal({ serverId }: { serverId: number }) {
     ws.onmessage = (e) => {
       if (typeof e.data === 'string') {
         try {
-          const parsed = JSON.parse(e.data);
+          const parsed = JSON.parse(e.data) as { type: string; message?: string; code?: number };
           if (parsed.type === 'auth_ok') {
             setStatus('connected');
             termInstance.current?.focus();
           } else if (parsed.type === 'connected') {
-             // Initial greeting
+            // Initial greeting from proxy — wait for auth_ok
+          } else if (parsed.type === 'auth_error') {
+            termInstance.current?.write(`\r\n\x1b[31m✗ Auth error: ${parsed.message ?? 'Authentication failed'}\x1b[0m\r\n`);
+            setStatus('disconnected');
+            ws.close();
+          } else if (parsed.type === 'error') {
+            termInstance.current?.write(`\r\n\x1b[31m✗ ${parsed.message ?? 'Connection error'}\x1b[0m\r\n`);
+            setStatus('disconnected');
+            ws.close();
           } else if (parsed.type === 'exit') {
+            termInstance.current?.write(`\r\n\x1b[33m[Session ended — code ${parsed.code ?? 0}]\x1b[0m\r\n`);
             setStatus('disconnected');
             ws.close();
           }
+          // other JSON frames are silently ignored
         } catch {
-          // If not JSON, it's raw terminal output
+          // Not JSON → raw terminal output from the agent shell
           termInstance.current?.write(e.data);
         }
-      } else {
-        // Blob / arraybuffer ? Read as text
       }
+      // Binary frames not expected but safe to ignore
     };
 
     ws.onclose = () => {

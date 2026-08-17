@@ -8,7 +8,11 @@ router = "path"
 
 [[services]]
 name = "web"
-paths = [ "/", "/api/ws/terminal", "/api/ws" ]
+# /api/ws/terminal and /api/ws are intentionally NOT listed here.
+# They are WebSocket endpoints on the API server (port 8080) which already
+# owns the /api path prefix via the api-server artifact. Adding them here
+# would route WS upgrades to the Vite dev server instead of the API.
+paths = [ "/" ]
 localPort = 20595
 
 [services.development]

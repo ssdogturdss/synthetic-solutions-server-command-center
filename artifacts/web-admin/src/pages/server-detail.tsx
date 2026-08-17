@@ -1,7 +1,10 @@
 import { useParams, useLocation } from 'wouter';
 import { useGetServer } from '@workspace/api-client-react';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Server, Activity, Terminal, FolderOpen, FileText, AppWindow, Cpu, Globe, Lock, Shield, Database, ListChecks } from 'lucide-react';
+import {
+  Server, Activity, Terminal, FolderOpen, FileText, AppWindow, Cpu,
+  Globe, Container, Shield, Database, ListChecks, Bot,
+} from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
 
@@ -17,16 +20,17 @@ import ServerDomains from './server-tabs/domains';
 import ServerNginx from './server-tabs/nginx';
 import ServerBackups from './server-tabs/backups';
 import ServerJobs from './server-tabs/jobs';
+import ServerAI from './server-tabs/ai';
 
 export default function ServerDetail() {
   const params = useParams();
   const [, setLocation] = useLocation();
-  
+
   const serverId = params?.id ? Number(params.id) : 0;
   const currentTab = params?.tab || 'overview';
-  
-  const { data: server, isLoading } = useGetServer(serverId, { 
-    query: { enabled: !!serverId } 
+
+  const { data: server, isLoading } = useGetServer(serverId, {
+    query: { enabled: !!serverId },
   });
 
   if (isLoading) {
@@ -46,17 +50,18 @@ export default function ServerDetail() {
   };
 
   const tabs = [
-    { value: 'overview', label: 'Overview', icon: Activity },
-    { value: 'terminal', label: 'Terminal', icon: Terminal },
-    { value: 'files', label: 'Files', icon: FolderOpen },
-    { value: 'logs', label: 'Logs', icon: FileText },
-    { value: 'applications', label: 'Apps', icon: AppWindow },
-    { value: 'vms', label: 'VMs', icon: Cpu },
-    { value: 'docker', label: 'Docker', icon: Lock }, // Using lock as placeholder for Docker
-    { value: 'domains', label: 'Domains', icon: Globe },
-    { value: 'nginx', label: 'NGINX', icon: Shield },
-    { value: 'backups', label: 'Backups', icon: Database },
-    { value: 'jobs', label: 'Jobs', icon: ListChecks },
+    { value: 'overview',      label: 'Overview',   icon: Activity },
+    { value: 'terminal',      label: 'Terminal',   icon: Terminal },
+    { value: 'files',         label: 'Files',      icon: FolderOpen },
+    { value: 'logs',          label: 'Logs',       icon: FileText },
+    { value: 'applications',  label: 'Apps',       icon: AppWindow },
+    { value: 'vms',           label: 'VMs',        icon: Cpu },
+    { value: 'docker',        label: 'Docker',     icon: Container },
+    { value: 'domains',       label: 'Domains',    icon: Globe },
+    { value: 'nginx',         label: 'NGINX',      icon: Shield },
+    { value: 'backups',       label: 'Backups',    icon: Database },
+    { value: 'jobs',          label: 'Jobs',       icon: ListChecks },
+    { value: 'ai',            label: 'AI',         icon: Bot },
   ];
 
   return (
@@ -83,29 +88,30 @@ export default function ServerDetail() {
       <Tabs value={currentTab} onValueChange={handleTabChange} className="flex-1 flex flex-col min-h-0 overflow-hidden">
         <TabsList className="shrink-0 w-full justify-start overflow-x-auto rounded-none border-b border-border bg-transparent h-12 p-0 flex-nowrap">
           {tabs.map(tab => (
-            <TabsTrigger 
-              key={tab.value} 
+            <TabsTrigger
+              key={tab.value}
               value={tab.value}
-              className="data-[state=active]:bg-transparent data-[state=active]:border-b-2 data-[state=active]:border-primary rounded-none h-full px-4 flex items-center gap-2"
+              className="data-[state=active]:bg-transparent data-[state=active]:border-b-2 data-[state=active]:border-primary rounded-none h-full px-4 flex items-center gap-2 whitespace-nowrap"
             >
               <tab.icon className="w-4 h-4" />
               <span className="hidden sm:inline">{tab.label}</span>
             </TabsTrigger>
           ))}
         </TabsList>
-        
+
         <div className="flex-1 min-h-0 overflow-y-auto pt-6 pb-2 relative">
-          {currentTab === 'overview' && <ServerOverview server={server} />}
-          {currentTab === 'terminal' && <ServerTerminal serverId={server.id} />}
-          {currentTab === 'files' && <ServerFiles serverId={server.id} />}
-          {currentTab === 'logs' && <ServerLogs serverId={server.id} />}
+          {currentTab === 'overview'     && <ServerOverview server={server} />}
+          {currentTab === 'terminal'     && <ServerTerminal serverId={server.id} />}
+          {currentTab === 'files'        && <ServerFiles serverId={server.id} />}
+          {currentTab === 'logs'         && <ServerLogs serverId={server.id} />}
           {currentTab === 'applications' && <ServerApps serverId={server.id} />}
-          {currentTab === 'vms' && <ServerVMs serverId={server.id} />}
-          {currentTab === 'docker' && <ServerDocker serverId={server.id} />}
-          {currentTab === 'domains' && <ServerDomains serverId={server.id} />}
-          {currentTab === 'nginx' && <ServerNginx serverId={server.id} />}
-          {currentTab === 'backups' && <ServerBackups serverId={server.id} />}
-          {currentTab === 'jobs' && <ServerJobs serverId={server.id} />}
+          {currentTab === 'vms'          && <ServerVMs serverId={server.id} />}
+          {currentTab === 'docker'       && <ServerDocker serverId={server.id} />}
+          {currentTab === 'domains'      && <ServerDomains serverId={server.id} />}
+          {currentTab === 'nginx'        && <ServerNginx serverId={server.id} />}
+          {currentTab === 'backups'      && <ServerBackups serverId={server.id} />}
+          {currentTab === 'jobs'         && <ServerJobs serverId={server.id} />}
+          {currentTab === 'ai'           && <ServerAI serverId={server.id} />}
         </div>
       </Tabs>
     </div>
