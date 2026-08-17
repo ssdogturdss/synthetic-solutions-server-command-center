@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
+import { useQuery, useInfiniteQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
@@ -54,9 +54,12 @@ export default function GitHubScreen() {
     refetchInterval: 60_000,
   });
 
-  const reposQuery = useQuery({
+  const reposQuery = useInfiniteQuery({
     queryKey: ['github-repos'],
-    queryFn: () => api.github.repos(),
+    queryFn: ({ pageParam }) => api.github.repos(pageParam as number),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage, allPages) =>
+      lastPage.length > 0 ? allPages.length + 1 : undefined,
     enabled: !!statusQuery.data?.connected,
   });
 
@@ -209,7 +212,7 @@ export default function GitHubScreen() {
             <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>Your Repositories</Text>
             {reposQuery.isLoading ? (
               <ActivityIndicator color={colors.primary} style={{ marginTop: 20 }} />
-            ) : reposQuery.data?.map((repo) => (
+            ) : reposQuery.data?.pages.flat().map((repo) => (
               <RepoCard
                 key={repo.id}
                 repo={repo}
@@ -224,6 +227,19 @@ export default function GitHubScreen() {
                 }}
               />
             ))}
+            {reposQuery.hasNextPage && (
+              <TouchableOpacity
+                style={[styles.loadMoreBtn, { borderColor: colors.border }]}
+                onPress={() => reposQuery.fetchNextPage()}
+                disabled={reposQuery.isFetchingNextPage}
+              >
+                {reposQuery.isFetchingNextPage ? (
+                  <ActivityIndicator size="small" color={colors.primary} />
+                ) : (
+                  <Text style={[styles.loadMoreText, { color: colors.primary }]}>Load more</Text>
+                )}
+              </TouchableOpacity>
+            )}
           </>
         )}
       </ScrollView>
@@ -477,4 +493,6 @@ const styles = StyleSheet.create({
   deployBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 14, paddingVertical: 14 },
   deployBtnText: { fontFamily: 'Inter_700Bold', fontSize: 16, color: '#000' },
   modalError: { fontFamily: 'Inter_400Regular', fontSize: 13, textAlign: 'center' },
+  loadMoreBtn: { borderRadius: 12, borderWidth: 1, paddingVertical: 12, alignItems: 'center', justifyContent: 'center' },
+  loadMoreText: { fontFamily: 'Inter_600SemiBold', fontSize: 14 },
 });
