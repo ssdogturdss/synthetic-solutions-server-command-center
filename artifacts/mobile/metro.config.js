@@ -35,6 +35,10 @@ config.resolver.blockList = [
   /node_modules\/\.pnpm\/_tmp_.*/,
   // Package-specific tmp dirs created during install (e.g. expo-application_tmp_NNN)
   /node_modules\/\.pnpm\/.*_tmp_\d+.*/,
+  // Vite internals use dynamic import(filepath) which Metro cannot transform.
+  // Blocking the entire dist/node/ subtree prevents the bundler crash on web.
+  /node_modules\/\.pnpm\/vite@.*\/node_modules\/vite\/dist\/node\/.*/,
+  /node_modules\/vite\/dist\/node\/.*/,
 ];
 
 module.exports = config;
