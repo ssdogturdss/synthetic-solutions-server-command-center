@@ -150,12 +150,18 @@ export default function EnrollScreen() {
       setScheme(server.management.scheme === 'http' ? 'http' : 'https');
       setHost(server.management.host);
       setPort(String(server.management.port));
-      Haptics.selectionAsync().catch(() => {});
     }
-    // When management metadata is absent we do NOT pre-fill the host field:
-    // the discovered LAN IP is not reachable by the cloud API server, so
-    // auto-enrolling it would create a broken server record.  The card serves
-    // as identification only — the user must provide the public hostname.
+    // Pre-fill the name from the mDNS advertisement when available so the
+    // user doesn't have to type it.  Applies to all servers (with or without
+    // management metadata) — only sets the field when it is still empty so we
+    // never clobber something the user has already typed.
+    if (server.displayName) {
+      setName((prev) => prev.trim() === '' ? server.displayName! : prev);
+    }
+    Haptics.selectionAsync().catch(() => {});
+    // Note: when management metadata is absent we do NOT pre-fill host/port —
+    // the discovered LAN IP is not routable from the cloud API server, so
+    // auto-filling it would create a broken server record.
   }, []);
 
   const handleCreate = async () => {
@@ -363,27 +369,47 @@ export default function EnrollScreen() {
                       );
                     }
 
-                    // Identification-only card — not tappable, no form auto-fill
+                    // Identification-only card — no host/port auto-fill (LAN IP is not
+                    // routable from the cloud API server), but tappable when a displayName
+                    // is available so the user can pre-fill just the name field.
+                    const hasName = !!s.displayName;
+                    const isNameSelected = hasName && name === s.displayName;
+                    const CardWrapper = hasName ? TouchableOpacity : View;
+                    const cardWrapperProps = hasName
+                      ? { onPress: () => handleSelectServer(s), activeOpacity: 0.75 as number }
+                      : {};
                     return (
-                      <View
+                      <CardWrapper
                         key={s.ip}
                         style={[
                           styles.discoveredCard,
-                          { backgroundColor: colors.background, borderColor: colors.border, opacity: 0.75 },
+                          {
+                            backgroundColor: isNameSelected ? `${colors.primary}10` : colors.background,
+                            borderColor: isNameSelected ? colors.primary : colors.border,
+                            opacity: hasName ? 1 : 0.75,
+                          },
                         ]}
+                        {...cardWrapperProps}
                       >
                         <View style={[styles.discoveredIcon, { backgroundColor: `${colors.border}` }]}>
                           <Feather name="info" size={14} color={colors.mutedForeground} />
                         </View>
                         <View style={styles.discoveredInfo}>
                           <Text style={[styles.discoveredIp, { color: colors.foreground }]}>
-                            {s.ip}
+                            {s.displayName ?? s.ip}
                           </Text>
                           <Text style={[styles.discoveredLabel, { color: colors.mutedForeground }]}>
-                            {`Agent confirmed · enter public hostname above${viaMdns ? '  ·  ⚡ mDNS' : ''}`}
+                            {s.ip}
+                            {hasName ? ' · tap to use name' : ' · Agent confirmed · enter public hostname above'}
+                            {viaMdns ? '  ·  ⚡ mDNS' : ''}
                           </Text>
                         </View>
-                      </View>
+                        {hasName && (
+                          isNameSelected
+                            ? <Feather name="check-circle" size={16} color={colors.primary} />
+                            : <Feather name="chevron-right" size={16} color={colors.mutedForeground} />
+                        )}
+                      </CardWrapper>
                     );
                   })}
                   </View>

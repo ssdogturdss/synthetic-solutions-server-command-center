@@ -78,6 +78,9 @@ export function startMdnsDiscovery(onFound: MdnsFoundCallback): MdnsCleanup {
             },
           }
         : {}),
+      // service.name is the human-readable name from the bonjour advertisement
+      // (e.g. "Synthetic Agent on my-server" or a custom MDNS_NAME value).
+      ...(service?.name ? { displayName: String(service.name) } : {}),
     };
 
     onFound(discovered);

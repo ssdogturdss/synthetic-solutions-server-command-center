@@ -74,7 +74,13 @@ if (DISCOVERY_PORT !== null) {
 // as a fallback for networks that filter multicast (e.g. some enterprise WiFi).
 //
 // Set MDNS_DISABLED=true to opt out of advertisement entirely.
+// Set MDNS_NAME to override the default advertisement name
+// (default: "Synthetic Agent on <hostname>").  Useful for managed fleets where
+// the hostname is opaque and a friendlier label is preferred.
 const MDNS_DISABLED = process.env.MDNS_DISABLED === "true";
+const MDNS_NAME =
+  process.env.MDNS_NAME ??
+  `Synthetic Agent on ${process.env.HOSTNAME ?? "server"}`;
 
 let bonjourInstance: InstanceType<typeof Bonjour> | null = null;
 
@@ -90,7 +96,7 @@ if (!MDNS_DISABLED && DISCOVERY_PORT !== null) {
     }
 
     bonjourInstance.publish({
-      name: `Synthetic Agent on ${process.env.HOSTNAME ?? "server"}`,
+      name: MDNS_NAME,
       type: "synthetic-agent",
       protocol: "tcp",
       port: DISCOVERY_PORT,

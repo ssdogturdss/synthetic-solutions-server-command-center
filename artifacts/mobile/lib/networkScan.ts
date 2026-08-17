@@ -63,6 +63,12 @@ export interface DiscoveredServer {
    * the cloud API server.
    */
   management?: ManagementEndpoint;
+  /**
+   * Human-readable server name from the mDNS advertisement (e.g. "Synthetic
+   * Agent on my-server").  Only populated by the mDNS browser; absent for
+   * servers discovered via the subnet probe.
+   */
+  displayName?: string;
 }
 
 /** True if the string is an RFC 1918 private IPv4 address. */
