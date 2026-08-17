@@ -22,7 +22,8 @@ vi.mock('expo-network', () => ({
   NetworkStateType: { WIFI: 'WIFI' },
 }));
 
-import { isPrivateIpv4, probeHost } from './networkScan';
+import * as ExpoNetwork from 'expo-network';
+import { isPrivateIpv4, probeHost, getLocalIp } from './networkScan';
 
 // ---------------------------------------------------------------------------
 // 1. RFC 1918 addresses — should be accepted
@@ -149,7 +150,58 @@ describe('isPrivateIpv4 — non-canonical decimal forms rejected', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 7. probeHost — defense-in-depth guard (non-private and loopback)
+// 7. getLocalIp — rejects loopback variants, 0.0.0.0, and public addresses
+// ---------------------------------------------------------------------------
+
+describe('getLocalIp — loopback and invalid addresses return null', () => {
+  const mockGetIpAddress = ExpoNetwork.getIpAddressAsync as ReturnType<typeof vi.fn>;
+
+  it.each([
+    ['127.0.0.1', 'canonical loopback'],
+    ['127.1.2.3', 'non-canonical loopback variant'],
+    ['127.255.255.255', 'broadcast of loopback range'],
+    ['0.0.0.0', 'unspecified/unrouted address'],
+    ['8.8.8.8', 'public IPv4 address'],
+    ['1.1.1.1', 'public IPv4 address (Cloudflare)'],
+  ])('returns null for %s (%s)', async (ip) => {
+    mockGetIpAddress.mockResolvedValueOnce(ip);
+    const result = await getLocalIp();
+    expect(result).toBeNull();
+  });
+});
+
+describe('getLocalIp — valid RFC 1918 addresses are returned', () => {
+  const mockGetIpAddress = ExpoNetwork.getIpAddressAsync as ReturnType<typeof vi.fn>;
+
+  it.each([
+    ['192.168.1.100', '192.168.x.x typical home network'],
+    ['10.0.0.5', '10.x.x.x class A'],
+    ['172.16.50.1', '172.16–31.x.x range'],
+  ])('returns %s for a valid private address (%s)', async (ip) => {
+    mockGetIpAddress.mockResolvedValueOnce(ip);
+    const result = await getLocalIp();
+    expect(result).toBe(ip);
+  });
+});
+
+describe('getLocalIp — handles errors and empty values gracefully', () => {
+  const mockGetIpAddress = ExpoNetwork.getIpAddressAsync as ReturnType<typeof vi.fn>;
+
+  it('returns null when getIpAddressAsync throws', async () => {
+    mockGetIpAddress.mockRejectedValueOnce(new Error('network error'));
+    const result = await getLocalIp();
+    expect(result).toBeNull();
+  });
+
+  it('returns null when getIpAddressAsync returns an empty string', async () => {
+    mockGetIpAddress.mockResolvedValueOnce('');
+    const result = await getLocalIp();
+    expect(result).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 8. probeHost — defense-in-depth guard (non-private and loopback)
 // ---------------------------------------------------------------------------
 
 describe('probeHost — rejects non-private IPs without fetching', () => {
