@@ -1,6 +1,9 @@
 import express, { type Express } from "express";
 import cors from "cors";
-import pinoHttp from "pino-http";
+import pinoHttp_ from "pino-http";
+// pino-http exports a function but older @types ship it as a namespace; unwrap.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const pinoHttp = (pinoHttp_ as any).default ?? pinoHttp_;
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import router from "./routes/index.js";
@@ -24,10 +27,10 @@ app.use(
   pinoHttp({
     logger,
     serializers: {
-      req(req) {
+      req(req: { id: string; method: string; url?: string }) {
         return { id: req.id, method: req.method, url: req.url?.split("?")[0] };
       },
-      res(res) {
+      res(res: { statusCode: number }) {
         return { statusCode: res.statusCode };
       },
     },

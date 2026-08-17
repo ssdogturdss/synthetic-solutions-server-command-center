@@ -72,7 +72,7 @@ router.get("/metrics/processes", async (_req, res): Promise<void> => {
       name: p.name,
       cpu: p.cpu,
       mem: p.mem,
-      memRss: p.mem_rss,
+      memRss: p.memRss,
       user: p.user,
       command: p.command,
       started: p.started,

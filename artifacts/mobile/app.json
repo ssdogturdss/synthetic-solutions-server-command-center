@@ -14,9 +14,17 @@
       "backgroundColor": "#0A0E17"
     },
     "ios": {
-      "supportsTablet": false
+      "supportsTablet": false,
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "Synthetic Solutions scans your local WiFi network to discover nearby server agents.",
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        }
+      }
     },
-    "android": {},
+    "android": {
+      "usesCleartextTraffic": true
+    },
     "web": {
       "favicon": "./assets/images/icon.png"
     },

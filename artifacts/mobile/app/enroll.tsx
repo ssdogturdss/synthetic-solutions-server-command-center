@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -18,6 +19,7 @@ import { Feather } from '@expo/vector-icons';
 import { useColors } from '@/hooks/useColors';
 import { useServer } from '@/context/ServerContext';
 import { api, Server } from '@/lib/api';
+import { scanSubnet, isWifiConnected, type DiscoveredServer } from '@/lib/networkScan';
 
 type Step = 'form' | 'creating' | 'code' | 'waiting' | 'success';
 
@@ -34,6 +36,7 @@ export default function EnrollScreen() {
   const [name, setName] = useState('');
   const [host, setHost] = useState('');
   const [port, setPort] = useState('7777');
+  const [scheme, setScheme] = useState<'https' | 'http'>('https');
   const [formError, setFormError] = useState<string | null>(null);
 
   // Enrollment state
@@ -42,13 +45,92 @@ export default function EnrollScreen() {
   const [enrollExpiry, setEnrollExpiry] = useState<Date | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
 
+  // Network scan state
+  const [scanState, setScanState] = useState<'idle' | 'scanning' | 'done'>('idle');
+  const [scanProgress, setScanProgress] = useState({ checked: 0, total: 254 });
+  const [discovered, setDiscovered] = useState<DiscoveredServer[]>([]);
+  const [hasWifi, setHasWifi] = useState(true);
+  const cancelRef = useRef({ cancelled: false });
+
   // Polling
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
+  // Cleanup on unmount
   useEffect(() => {
     return () => {
+      cancelRef.current.cancelled = true;
       if (pollRef.current) clearInterval(pollRef.current);
     };
+  }, []);
+
+  // Auto-start scan on mount
+  useEffect(() => {
+    startScan();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const startScan = useCallback(async () => {
+    // Cancel any in-flight scan and create a fresh, per-scan token.
+    // We keep a local reference (myToken) for the lifetime of this invocation.
+    // Checking myToken (not cancelRef.current) at the end ensures a newer
+    // rescan can never mark this scan's state as 'done'.
+    cancelRef.current.cancelled = true;
+    const myToken = { cancelled: false };
+    cancelRef.current = myToken;
+
+    setDiscovered([]);
+    setScanProgress({ checked: 0, total: 254 });
+    setScanState('scanning');
+
+    // Gate 1: WiFi only. getNetworkStateAsync().type must be WIFI + connected.
+    // Cellular, unknown, and web states are rejected so we never scan a
+    // carrier-assigned /24 or issue probes to public addresses.
+    const onWifi = await isWifiConnected();
+    if (!onWifi) {
+      if (!myToken.cancelled) {
+        setHasWifi(false);
+        setScanState('done');
+      }
+      return;
+    }
+    setHasWifi(true);
+
+    // Gate 2: private IP validation is enforced inside scanSubnet → getLocalIp().
+    // If the IP is public (e.g. Ethernet with a public IP), scanSubnet returns
+    // an empty result set without probing any hosts.
+    await scanSubnet(
+      (checked, total) => {
+        if (!myToken.cancelled) setScanProgress({ checked, total });
+      },
+      (server) => {
+        if (!myToken.cancelled) {
+          setDiscovered((prev) => [...prev, server]);
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        }
+      },
+      myToken,
+    );
+
+    // Only update UI state if this scan is still the active one
+    if (!myToken.cancelled) {
+      setScanState('done');
+    }
+  }, []);
+
+  const handleSelectServer = useCallback((server: DiscoveredServer) => {
+    if (server.management) {
+      // Management metadata present — pre-fill with the reachable endpoint.
+      // scheme, host, and port all come from the agent's advertised config so
+      // the cloud API server can route to it through NGINX/TLS.
+      setScheme(server.management.scheme === 'http' ? 'http' : 'https');
+      setHost(server.management.host);
+      setPort(String(server.management.port));
+      Haptics.selectionAsync().catch(() => {});
+    }
+    // When management metadata is absent we do NOT pre-fill the host field:
+    // the discovered LAN IP is not reachable by the cloud API server, so
+    // auto-enrolling it would create a broken server record.  The card serves
+    // as identification only — the user must provide the public hostname.
   }, []);
 
   const handleCreate = async () => {
@@ -62,11 +144,14 @@ export default function EnrollScreen() {
     setFormError(null);
     setApiError(null);
     setStep('creating');
+    // Cancel any ongoing scan
+    cancelRef.current.cancelled = true;
     try {
       const res = await api.servers.create({
         name: name.trim(),
         host: host.trim(),
         port: portNum,
+        scheme,
       });
       setCreatedServer(res.server);
       setEnrollmentCode(res.enrollmentCode);
@@ -110,6 +195,10 @@ export default function EnrollScreen() {
 
   const topPad = Platform.OS === 'web' ? 67 : insets.top;
 
+  const progressPct = scanProgress.total > 0
+    ? scanProgress.checked / scanProgress.total
+    : 0;
+
   return (
     <KeyboardAvoidingView
       style={[styles.root, { backgroundColor: colors.background }]}
@@ -151,6 +240,134 @@ export default function EnrollScreen() {
               <ErrorBox message={formError ?? apiError ?? ''} colors={colors} />
             ) : null}
 
+            {/* ── Network Scan Section ───────────────────────────────── */}
+            {hasWifi && (
+              <View style={[styles.scanCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                {/* Header row */}
+                <View style={styles.scanHeader}>
+                  <View style={styles.scanTitleRow}>
+                    <Feather name="wifi" size={15} color={colors.primary} />
+                    <Text style={[styles.scanTitle, { color: colors.foreground }]}>
+                      Nearby Servers
+                    </Text>
+                  </View>
+                  {scanState !== 'scanning' && (
+                    <TouchableOpacity
+                      onPress={startScan}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      style={[styles.rescanBtn, { borderColor: colors.border }]}
+                    >
+                      <Feather name="refresh-cw" size={12} color={colors.mutedForeground} />
+                      <Text style={[styles.rescanText, { color: colors.mutedForeground }]}>
+                        Rescan
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+
+                {/* Progress bar while scanning */}
+                {scanState === 'scanning' && (
+                  <View style={styles.scanProgressWrap}>
+                    <View style={[styles.progressTrack, { backgroundColor: colors.border }]}>
+                      <View
+                        style={[
+                          styles.progressFill,
+                          { backgroundColor: colors.primary, width: `${Math.round(progressPct * 100)}%` },
+                        ]}
+                      />
+                    </View>
+                    <Text style={[styles.scanProgressText, { color: colors.mutedForeground }]}>
+                      Scanning… {scanProgress.checked}/{scanProgress.total}
+                    </Text>
+                  </View>
+                )}
+
+                {/* Discovered servers */}
+                {discovered.length > 0 && (
+                  <View style={styles.discoveredList}>
+                    {discovered.map((s) => {
+                    // Cards with management metadata are tappable and pre-fill the form.
+                    // Cards without management info are identification-only: they confirm
+                    // an agent is running on the LAN but the cloud API server cannot reach
+                    // a raw LAN IP, so we never auto-fill from them.
+                    const hasMgmt = !!s.management;
+                    const isSelected = hasMgmt && host === s.management!.host;
+
+                    if (hasMgmt) {
+                      return (
+                        <TouchableOpacity
+                          key={s.ip}
+                          style={[
+                            styles.discoveredCard,
+                            {
+                              backgroundColor: isSelected
+                                ? `${colors.primary}18`
+                                : colors.background,
+                              borderColor: isSelected ? colors.primary : colors.border,
+                            },
+                          ]}
+                          onPress={() => handleSelectServer(s)}
+                          activeOpacity={0.75}
+                        >
+                          <View style={[styles.discoveredIcon, { backgroundColor: `${colors.primary}20` }]}>
+                            <Feather name="server" size={14} color={colors.primary} />
+                          </View>
+                          <View style={styles.discoveredInfo}>
+                            <Text style={[styles.discoveredIp, { color: colors.foreground }]}>
+                              {s.management!.host}
+                            </Text>
+                            <Text style={[styles.discoveredLabel, { color: colors.mutedForeground }]}>
+                              {`${s.management!.scheme}://  ·  port ${s.management!.port}`}
+                            </Text>
+                          </View>
+                          {isSelected ? (
+                            <Feather name="check-circle" size={16} color={colors.primary} />
+                          ) : (
+                            <Feather name="chevron-right" size={16} color={colors.mutedForeground} />
+                          )}
+                        </TouchableOpacity>
+                      );
+                    }
+
+                    // Identification-only card — not tappable, no form auto-fill
+                    return (
+                      <View
+                        key={s.ip}
+                        style={[
+                          styles.discoveredCard,
+                          { backgroundColor: colors.background, borderColor: colors.border, opacity: 0.75 },
+                        ]}
+                      >
+                        <View style={[styles.discoveredIcon, { backgroundColor: `${colors.border}` }]}>
+                          <Feather name="info" size={14} color={colors.mutedForeground} />
+                        </View>
+                        <View style={styles.discoveredInfo}>
+                          <Text style={[styles.discoveredIp, { color: colors.foreground }]}>
+                            {s.ip}
+                          </Text>
+                          <Text style={[styles.discoveredLabel, { color: colors.mutedForeground }]}>
+                            Agent confirmed · enter public hostname above
+                          </Text>
+                        </View>
+                      </View>
+                    );
+                  })}
+                  </View>
+                )}
+
+                {/* No-results state (only after scan finishes) */}
+                {scanState === 'done' && discovered.length === 0 && (
+                  <View style={styles.noResults}>
+                    <Feather name="search" size={18} color={colors.mutedForeground} />
+                    <Text style={[styles.noResultsText, { color: colors.mutedForeground }]}>
+                      Nothing found — enter details manually
+                    </Text>
+                  </View>
+                )}
+              </View>
+            )}
+
+            {/* ── Manual form fields ───────────────────────────────── */}
             <Field label="Server name" colors={colors}>
               <InputRow icon="tag" colors={colors}>
                 <TextInput
@@ -421,6 +638,31 @@ const styles = StyleSheet.create({
   primaryBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 50, borderRadius: 12, marginTop: 4 },
   primaryBtnText: { fontFamily: 'Inter_600SemiBold', fontSize: 15 },
 
+  // Scan card
+  scanCard: { borderRadius: 14, borderWidth: 1, padding: 14, gap: 12 },
+  scanHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  scanTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  scanTitle: { fontFamily: 'Inter_600SemiBold', fontSize: 14 },
+  rescanBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 4 },
+  rescanText: { fontFamily: 'Inter_400Regular', fontSize: 12 },
+  scanProgressWrap: { gap: 6 },
+  progressTrack: { height: 3, borderRadius: 2, overflow: 'hidden' },
+  progressFill: { height: 3, borderRadius: 2 },
+  scanProgressText: { fontFamily: 'Inter_400Regular', fontSize: 12 },
+
+  // Discovered servers
+  discoveredList: { gap: 8 },
+  discoveredCard: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 10, borderWidth: 1, padding: 12 },
+  discoveredIcon: { width: 32, height: 32, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  discoveredInfo: { flex: 1 },
+  discoveredIp: { fontFamily: 'Inter_600SemiBold', fontSize: 14 },
+  discoveredLabel: { fontFamily: 'Inter_400Regular', fontSize: 12, marginTop: 1 },
+
+  // No-results
+  noResults: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 },
+  noResultsText: { fontFamily: 'Inter_400Regular', fontSize: 13, fontStyle: 'italic' },
+
+  // Code step
   codeCard: { borderRadius: 14, borderWidth: 1, padding: 24, alignItems: 'center', gap: 8 },
   codeLabel: { fontFamily: 'Inter_400Regular', fontSize: 12, textTransform: 'uppercase', letterSpacing: 1 },
   code: { fontFamily: 'Inter_700Bold', fontSize: 40, letterSpacing: 12 },

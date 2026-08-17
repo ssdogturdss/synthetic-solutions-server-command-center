@@ -59,6 +59,7 @@
   "dependencies": {
     "expo-clipboard": "^8.0.8",
     "expo-device": "~8.0.10",
+    "expo-network": "^57.0.1",
     "expo-notifications": "~0.32.17"
   }
 }

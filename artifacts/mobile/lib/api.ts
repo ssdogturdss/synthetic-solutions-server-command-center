@@ -116,6 +116,7 @@ export interface Server {
   name: string;
   host: string;
   port: number;
+  scheme: 'https' | 'http';
   status: ServerStatus;
   capabilities?: Record<string, unknown> | null;
   osInfo?: string | null;
@@ -606,7 +607,7 @@ export const api = {
   servers: {
     list: () => request<Server[]>('/api/servers'),
     get: (id: number) => request<Server>(`/api/servers/${id}`),
-    create: (body: { name: string; host: string; port?: number }) =>
+    create: (body: { name: string; host: string; port?: number; scheme?: 'https' | 'http' }) =>
       request<ServerWithEnrollment>('/api/servers', { method: 'POST', body: JSON.stringify(body) }),
     delete: (id: number) => request<void>(`/api/servers/${id}`, { method: 'DELETE' }),
     enroll: (body: { code: string }) =>
