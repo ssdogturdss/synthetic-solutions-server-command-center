@@ -1,17 +1,25 @@
-# See https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files for more about ignoring files.
-
-# compiled output
-dist
-tmp
-out-tsc
+# ── Build output ─────────────────────────────────────────────
+dist/
+tmp/
+out-tsc/
+build/
 *.tsbuildinfo
-.expo
-.expo-shared
 
-# dependencies
-node_modules
+# ── Expo / React Native ──────────────────────────────────────
+.expo/
+.expo-shared/
+artifacts/mobile/.expo/
 
-# IDEs and editors
+# ── Dependencies ─────────────────────────────────────────────
+node_modules/
+
+# ── Environment / Secrets ────────────────────────────────────
+.env
+.env.local
+.env.*.local
+# Keep .env.example (it's a safe template)
+
+# ── IDE ──────────────────────────────────────────────────────
 /.idea
 .project
 .classpath
@@ -19,31 +27,36 @@ node_modules
 *.launch
 .settings/
 *.sublime-workspace
-
-# IDE - VSCode
 .vscode/*
 !.vscode/settings.json
 !.vscode/tasks.json
 !.vscode/launch.json
 !.vscode/extensions.json
-
-# misc
-/.sass-cache
-/connect.lock
-/coverage
-/libpeerconnection.log
-npm-debug.log
-yarn-error.log
-testem.log
-/typings
-
-# System Files
-.DS_Store
-Thumbs.db
-
 .cursor/rules/nx-rules.mdc
 .github/instructions/nx.instructions.md
 
-# Replit
+# ── OS ───────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+
+# ── Logs ─────────────────────────────────────────────────────
+*.log
+npm-debug.log*
+yarn-error.log
+pnpm-debug.log*
+/coverage
+/libpeerconnection.log
+testem.log
+
+# ── Misc ─────────────────────────────────────────────────────
+/.sass-cache
+/connect.lock
+/typings
+
+# ── Replit-specific ──────────────────────────────────────────
 .cache/
 .local/
+.replitignore
+
+# ── Attached assets (Replit uploads, not source) ─────────────
+attached_assets/
