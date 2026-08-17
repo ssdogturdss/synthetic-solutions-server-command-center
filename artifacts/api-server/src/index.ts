@@ -4,7 +4,6 @@ import app from "./app";
 import { logger } from "./lib/logger";
 import { WebSocketBroadcaster } from "./lib/ws-broadcaster";
 import { startJobWorker, setBroadcaster } from "./lib/jobs";
-import { closeRedis } from "./lib/redis";
 import { db, serversTable } from "@workspace/db";
 import { and, eq } from "drizzle-orm";
 import { verifyAccessToken } from "./lib/jwt";
@@ -201,8 +200,7 @@ const shutdown = async (signal: string) => {
   httpServer.close(() => {
     logger.info("HTTP server closed");
   });
-  await jobWorker.close();
-  await closeRedis();
+  jobWorker.close();
   process.exit(0);
 };
 

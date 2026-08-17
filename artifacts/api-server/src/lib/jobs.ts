@@ -1,9 +1,17 @@
-import { Queue, Worker, type Job } from "bullmq";
-import { getRedis } from "./redis";
-import { logger } from "./logger";
+/**
+ * PostgreSQL-backed job queue — no Redis required.
+ *
+ * Jobs are stored in the background_jobs table (status: QUEUED → RUNNING → SUCCESS/FAILED).
+ *
+ * Two ways a job gets processed:
+ *  1. Immediate: enqueueJob() fires the processor in the background right away.
+ *  2. Recovery:  A polling loop (every 15 s) picks up any QUEUED jobs that were
+ *               missed — e.g. if the server restarted mid-queue.
+ */
 import { db } from "@workspace/db";
 import { backgroundJobsTable, backupsTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
+import { logger } from "./logger";
 import type { WebSocketBroadcaster } from "./ws-broadcaster";
 
 export type JobType =
@@ -24,9 +32,9 @@ export interface JobPayload {
   [key: string]: unknown;
 }
 
-const QUEUE_NAME = "infra-jobs";
-let queue: Queue<JobPayload> | null = null;
 let broadcaster: WebSocketBroadcaster | null = null;
+/** Track in-flight jobs so we don't double-process them during polling. */
+const inFlight = new Set<number>();
 
 export function setBroadcaster(b: WebSocketBroadcaster) {
   broadcaster = b;
@@ -36,26 +44,19 @@ export function getBroadcaster(): WebSocketBroadcaster | null {
   return broadcaster;
 }
 
-export function getJobQueue(): Queue<JobPayload> {
-  if (!queue) {
-    queue = new Queue<JobPayload>(QUEUE_NAME, {
-      connection: getRedis(),
-      defaultJobOptions: {
-        attempts: 1,
-        removeOnComplete: { count: 100 },
-        removeOnFail: { count: 100 },
-      },
-    });
-  }
-  return queue;
-}
+// ── Public API ─────────────────────────────────────────────────────────────────
 
+/**
+ * Enqueue a job: records its DB id and fires the processor immediately in the
+ * background. The row must already exist in background_jobs with status QUEUED.
+ */
 export async function enqueueJob(
   type: JobType,
   payload: Omit<JobPayload, "dbJobId">,
   dbJobId: number,
 ): Promise<void> {
-  await getJobQueue().add(type, { ...payload, dbJobId } as JobPayload);
+  // Fire and forget — errors are caught inside runJob
+  void runJob(type, { ...payload, dbJobId } as JobPayload);
 }
 
 export async function updateJobProgress(
@@ -71,123 +72,124 @@ export async function updateJobProgress(
   broadcaster?.broadcast("job_progress", { dbJobId, progress, currentStep });
 }
 
-export function startJobWorker(): Worker<JobPayload> {
-  const worker = new Worker<JobPayload>(
-    QUEUE_NAME,
-    async (job: Job<JobPayload>) => {
-      const { dbJobId } = job.data;
-      logger.info({ jobType: job.name, dbJobId }, "Processing job");
+// ── Worker / polling loop ──────────────────────────────────────────────────────
 
-      await db
-        .update(backgroundJobsTable)
-        .set({ status: "RUNNING", startedAt: new Date() })
-        .where(eq(backgroundJobsTable.id, dbJobId));
+export function startJobWorker(): { close: () => void } {
+  // Recovery loop: pick up any QUEUED jobs that weren't started (e.g. after restart)
+  const interval = setInterval(() => {
+    void recoverQueuedJobs();
+  }, 15_000);
 
-      broadcaster?.broadcast("job_started", { dbJobId, type: job.name });
+  // Also run once at startup (give the server 2 s to initialise first)
+  const startup = setTimeout(() => void recoverQueuedJobs(), 2_000);
 
-      try {
-        if (job.name === "app_deploy") {
-          const { processAppDeploy } = await import("../routes/applications/processor");
-          await processAppDeploy(job.data as unknown as Parameters<typeof processAppDeploy>[0]);
-        } else if (job.name === "backup_run") {
-          await processBackupRun(job.data, dbJobId);
-        } else if (job.name === "nginx_reload") {
-          const { getServerForJob, fetchAgent } = await import("./agent-proxy");
-          const server = await getServerForJob(job.data.serverId);
-          const raw = await fetchAgent(server, "/nginx/reload", "POST", {});
-          await raw.json(); // consume
-        } else if (job.name === "ssl_issue") {
-          const { getServerForJob, fetchAgent } = await import("./agent-proxy");
-          const server = await getServerForJob(job.data.serverId);
-          const raw = await fetchAgent(server, "/ssl/issue", "POST", job.data);
-          await raw.json(); // consume
-        } else if (job.name === "dns_update") {
-          logger.info({ dbJobId, type: job.name }, "DNS update noted — manual action required");
-        } else {
-          logger.info({ jobType: job.name, dbJobId }, "Job type handled by server agent");
-        }
-      } catch (err) {
-        logger.error({ jobType: job.name, dbJobId, err }, "Job processor error");
-        throw err;
-      }
+  logger.info("PG job worker started (no Redis needed)");
+
+  return {
+    close() {
+      clearInterval(interval);
+      clearTimeout(startup);
+      logger.info("PG job worker stopped");
     },
-    {
-      connection: getRedis(),
-      concurrency: 5,
-    },
-  );
+  };
+}
 
-  worker.on("completed", async (job: Job<JobPayload>) => {
-    const { dbJobId } = job.data;
+// ── Internal helpers ───────────────────────────────────────────────────────────
+
+async function recoverQueuedJobs(): Promise<void> {
+  try {
+    const queued = await db
+      .select()
+      .from(backgroundJobsTable)
+      .where(eq(backgroundJobsTable.status, "QUEUED"));
+
+    for (const job of queued) {
+      if (inFlight.has(job.id)) continue; // already being processed
+      const payload = {
+        ...(job.payload ?? {}),
+        dbJobId: job.id,
+        serverId: job.serverId,
+      } as JobPayload;
+      void runJob(job.type as JobType, payload);
+    }
+  } catch (err) {
+    logger.error({ err }, "Error recovering queued jobs");
+  }
+}
+
+async function runJob(type: JobType, data: JobPayload): Promise<void> {
+  const { dbJobId } = data;
+
+  if (inFlight.has(dbJobId)) return; // don't double-process
+  inFlight.add(dbJobId);
+
+  logger.info({ jobType: type, dbJobId }, "Processing job");
+
+  try {
+    await db
+      .update(backgroundJobsTable)
+      .set({ status: "RUNNING", startedAt: new Date() })
+      .where(
+        and(
+          eq(backgroundJobsTable.id, dbJobId),
+          eq(backgroundJobsTable.status, "QUEUED"),
+        ),
+      );
+
+    broadcaster?.broadcast("job_started", { dbJobId, type });
+
+    if (type === "app_deploy") {
+      const { processAppDeploy } = await import("../routes/applications/processor");
+      await processAppDeploy(data as unknown as Parameters<typeof processAppDeploy>[0]);
+
+    } else if (type === "backup_run") {
+      await processBackupRun(data, dbJobId);
+
+    } else if (type === "nginx_reload") {
+      const { getServerForJob, fetchAgent } = await import("./agent-proxy");
+      const server = await getServerForJob(data.serverId);
+      const raw = await fetchAgent(server, "/nginx/reload", "POST", {});
+      await raw.json();
+
+    } else if (type === "ssl_issue") {
+      const { getServerForJob, fetchAgent } = await import("./agent-proxy");
+      const server = await getServerForJob(data.serverId);
+      const raw = await fetchAgent(server, "/ssl/issue", "POST", data);
+      await raw.json();
+
+    } else if (type === "dns_update") {
+      logger.info({ dbJobId, type }, "DNS update noted — manual action required");
+
+    } else {
+      logger.info({ jobType: type, dbJobId }, "Job type handled by server agent");
+    }
+
     await db
       .update(backgroundJobsTable)
       .set({ status: "SUCCESS", completedAt: new Date(), progress: 100 })
       .where(eq(backgroundJobsTable.id, dbJobId));
+
     broadcaster?.broadcast("job_completed", { dbJobId });
     logger.info({ dbJobId }, "Job completed");
-  });
 
-  worker.on("failed", async (job: Job<JobPayload> | undefined, err: Error) => {
-    if (!job) return;
-    const { dbJobId } = job.data;
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
     await db
       .update(backgroundJobsTable)
-      .set({ status: "FAILED", completedAt: new Date(), error: err.message })
-      .where(eq(backgroundJobsTable.id, dbJobId));
-    broadcaster?.broadcast("job_failed", { dbJobId, error: err.message });
+      .set({ status: "FAILED", completedAt: new Date(), error: msg })
+      .where(eq(backgroundJobsTable.id, dbJobId))
+      .catch(() => {}); // don't throw on cleanup failure
+    broadcaster?.broadcast("job_failed", { dbJobId, error: msg });
     logger.error({ dbJobId, err }, "Job failed");
-  });
 
-  return worker;
+  } finally {
+    inFlight.delete(dbJobId);
+  }
 }
 
-// ─── Backup Processor ─────────────────────────────────────────────────────────
+// ── Backup processor ───────────────────────────────────────────────────────────
 
-/**
- * Convert a raw error from the agent or subprocess into a human-readable
- * message that distinguishes the most actionable failure categories.
- */
-function classifyBackupError(err: unknown): string {
-  const msg = err instanceof Error ? err.message : String(err);
-
-  // Agent connectivity failures
-  if (
-    msg.includes("Cannot reach agent") ||
-    msg.includes("Agent request timed out") ||
-    msg.includes("ECONNREFUSED") ||
-    msg.includes("ENOTFOUND") ||
-    msg.includes("EHOSTUNREACH") ||
-    msg.includes("agent is offline")
-  ) {
-    return `Agent unreachable — ${msg}. Verify the server agent service is running and the server is online.`;
-  }
-
-  // Disk space exhausted
-  if (msg.includes("ENOSPC") || /no space left/i.test(msg)) {
-    return "No disk space left on device — free up space on the server and retry";
-  }
-
-  // Permission problems
-  if (
-    msg.includes("EACCES") ||
-    msg.includes("EPERM") ||
-    /permission denied/i.test(msg)
-  ) {
-    return "Permission denied — check backup directory permissions on the server";
-  }
-
-  // Missing file/directory
-  if (msg.includes("ENOENT")) {
-    return `File or directory not found — ${msg}`;
-  }
-
-  return msg;
-}
-
-async function processBackupRun(
-  data: JobPayload,
-  dbJobId: number,
-): Promise<void> {
+async function processBackupRun(data: JobPayload, dbJobId: number): Promise<void> {
   const { serverId, backupId, type, targetId, destinationType, destination } = data;
 
   if (!backupId) {
@@ -202,62 +204,51 @@ async function processBackupRun(
   await updateJobProgress(dbJobId, 10, "Contacting server agent");
 
   const { getServerForJob, fetchAgent } = await import("./agent-proxy");
+  const server = await getServerForJob(Number(serverId));
 
-  try {
-    const server = await getServerForJob(Number(serverId));
-    await updateJobProgress(dbJobId, 20, "Running backup");
+  await updateJobProgress(dbJobId, 20, "Running backup");
 
-    const raw = await fetchAgent(server, "/backup/run", "POST", {
-      backupId,
-      type,
-      targetId,
-      destinationType,
-      destination,
-    }, 300_000);
+  const raw = await fetchAgent(server, "/backup/run", "POST", {
+    backupId,
+    type,
+    targetId,
+    destinationType,
+    destination,
+  }, 300_000);
 
-    const agentResult = await raw.json() as {
-      ok: boolean;
-      path?: string;
-      sizeBytes?: number;
-      error?: string;
-    };
+  const agentResult = await raw.json() as {
+    ok: boolean;
+    path?: string;
+    sizeBytes?: number;
+    error?: string;
+  };
 
-    if (!agentResult.ok) {
-      throw new Error(agentResult.error ?? "Agent backup failed");
-    }
-
-    await updateJobProgress(dbJobId, 80, "Verifying backup integrity");
-
-    await db.update(backupsTable)
-      .set({
-        status: "VERIFYING",
-        destination: agentResult.path ?? (typeof destination === "string" ? destination : undefined),
-        sizeBytes: agentResult.sizeBytes ?? null,
-      })
-      .where(eq(backupsTable.id, Number(backupId)));
-
-    await new Promise<void>((resolve) => setTimeout(resolve, 1000));
-
-    await db.update(backupsTable)
-      .set({
-        status: "SUCCESS",
-        completedAt: new Date(),
-        verifiedAt: new Date(),
-        sizeBytes: agentResult.sizeBytes ?? null,
-        destination: agentResult.path ?? (typeof destination === "string" ? destination : undefined),
-      })
-      .where(eq(backupsTable.id, Number(backupId)));
-
-    broadcaster?.broadcast("backup_completed", { backupId, serverId, status: "SUCCESS" });
-    await updateJobProgress(dbJobId, 100, "Backup complete");
-
-  } catch (err: unknown) {
-    const msg = classifyBackupError(err);
-    await db.update(backupsTable)
-      .set({ status: "FAILED", completedAt: new Date(), error: msg })
-      .where(eq(backupsTable.id, Number(backupId)));
-    broadcaster?.broadcast("backup_completed", { backupId, serverId, status: "FAILED", error: msg });
-    // Re-throw the original error so the BullMQ worker marks this job FAILED too.
-    throw err;
+  if (!agentResult.ok) {
+    throw new Error(agentResult.error ?? "Agent backup failed");
   }
+
+  await updateJobProgress(dbJobId, 80, "Verifying backup integrity");
+
+  await db.update(backupsTable)
+    .set({
+      status: "VERIFYING",
+      destination: agentResult.path ?? (typeof destination === "string" ? destination : undefined),
+      sizeBytes: agentResult.sizeBytes ?? null,
+    })
+    .where(eq(backupsTable.id, Number(backupId)));
+
+  await new Promise<void>((resolve) => setTimeout(resolve, 1000));
+
+  await db.update(backupsTable)
+    .set({
+      status: "SUCCESS",
+      completedAt: new Date(),
+      verifiedAt: new Date(),
+      sizeBytes: agentResult.sizeBytes ?? null,
+      destination: agentResult.path ?? (typeof destination === "string" ? destination : undefined),
+    })
+    .where(eq(backupsTable.id, Number(backupId)));
+
+  broadcaster?.broadcast("backup_completed", { backupId, serverId, status: "SUCCESS" });
+  await updateJobProgress(dbJobId, 100, "Backup complete");
 }

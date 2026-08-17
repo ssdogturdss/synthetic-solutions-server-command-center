@@ -27,9 +27,12 @@ const blockListEntries = Array.isArray(originalBlockList)
 
 config.resolver.blockList = [
   ...blockListEntries,
-  // Block any _tmp_ directories that openai or similar packages create
+  // Block temp directories that packages (openai, pnpm) create then delete during install
   /node_modules\/openai_tmp_\d+\/.*/,
   /node_modules\/\.cache\/.*/,
+  // pnpm install temp dirs (created and deleted during package operations)
+  /\.local\/share\/pnpm\/_tmp_.*/,
+  /node_modules\/\.pnpm\/_tmp_.*/,
 ];
 
 module.exports = config;

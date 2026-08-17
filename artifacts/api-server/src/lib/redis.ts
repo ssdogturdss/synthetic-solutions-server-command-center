@@ -1,31 +1,11 @@
-import { Redis } from "ioredis";
-import { logger } from "./logger";
-
-const REDIS_URL = process.env["REDIS_URL"] ?? "redis://localhost:6379";
-
-let redisInstance: Redis | null = null;
-
-export function getRedis(): Redis {
-  if (!redisInstance) {
-    redisInstance = new Redis(REDIS_URL, {
-      maxRetriesPerRequest: null,
-      lazyConnect: false,
-    });
-
-    redisInstance.on("error", (err) => {
-      logger.error({ err }, "Redis connection error");
-    });
-
-    redisInstance.on("connect", () => {
-      logger.info("Redis connected");
-    });
-  }
-  return redisInstance;
+/**
+ * Redis stub — Redis has been replaced by the PostgreSQL job queue.
+ * This file is kept only so any remaining imports compile without error.
+ */
+export function getRedis(): never {
+  throw new Error("Redis is not used — jobs run via the PG-backed queue.");
 }
 
 export async function closeRedis(): Promise<void> {
-  if (redisInstance) {
-    await redisInstance.quit();
-    redisInstance = null;
-  }
+  // No-op: Redis is not used
 }
