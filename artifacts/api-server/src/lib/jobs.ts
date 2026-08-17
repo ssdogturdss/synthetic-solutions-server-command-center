@@ -143,6 +143,47 @@ export function startJobWorker(): Worker<JobPayload> {
 
 // ─── Backup Processor ─────────────────────────────────────────────────────────
 
+/**
+ * Convert a raw error from the agent or subprocess into a human-readable
+ * message that distinguishes the most actionable failure categories.
+ */
+function classifyBackupError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+
+  // Agent connectivity failures
+  if (
+    msg.includes("Cannot reach agent") ||
+    msg.includes("Agent request timed out") ||
+    msg.includes("ECONNREFUSED") ||
+    msg.includes("ENOTFOUND") ||
+    msg.includes("EHOSTUNREACH") ||
+    msg.includes("agent is offline")
+  ) {
+    return `Agent unreachable — ${msg}. Verify the server agent service is running and the server is online.`;
+  }
+
+  // Disk space exhausted
+  if (msg.includes("ENOSPC") || /no space left/i.test(msg)) {
+    return "No disk space left on device — free up space on the server and retry";
+  }
+
+  // Permission problems
+  if (
+    msg.includes("EACCES") ||
+    msg.includes("EPERM") ||
+    /permission denied/i.test(msg)
+  ) {
+    return "Permission denied — check backup directory permissions on the server";
+  }
+
+  // Missing file/directory
+  if (msg.includes("ENOENT")) {
+    return `File or directory not found — ${msg}`;
+  }
+
+  return msg;
+}
+
 async function processBackupRun(
   data: JobPayload,
   dbJobId: number,
@@ -211,11 +252,12 @@ async function processBackupRun(
     await updateJobProgress(dbJobId, 100, "Backup complete");
 
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = classifyBackupError(err);
     await db.update(backupsTable)
       .set({ status: "FAILED", completedAt: new Date(), error: msg })
       .where(eq(backupsTable.id, Number(backupId)));
     broadcaster?.broadcast("backup_completed", { backupId, serverId, status: "FAILED", error: msg });
+    // Re-throw the original error so the BullMQ worker marks this job FAILED too.
     throw err;
   }
 }

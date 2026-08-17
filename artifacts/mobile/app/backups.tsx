@@ -55,7 +55,12 @@ export default function BackupsScreen() {
     queryKey: ['backups', activeServer?.id],
     queryFn: () => api.backups.list(activeServer!.id),
     enabled: !!activeServer,
-    refetchInterval: 10_000,
+    // Poll faster while any backup is in-progress so progress feels live.
+    refetchInterval: (query) => {
+      const backups = (query.state.data ?? []) as { status: string }[];
+      const hasActive = backups.some((b) => b.status === 'RUNNING' || b.status === 'VERIFYING');
+      return hasActive ? 3_000 : 10_000;
+    },
   });
 
   const createMutation = useMutation({
@@ -67,6 +72,20 @@ export default function BackupsScreen() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['backups', activeServer?.id] });
       setShowCreate(false);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    },
+  });
+
+  const retryMutation = useMutation({
+    mutationFn: (backup: Backup) =>
+      api.backups.create(activeServer!.id, {
+        name: `${backup.type}-retry-${new Date().toISOString().slice(0, 10)}`,
+        type: backup.type,
+        destinationType: backup.destinationType,
+        destination: backup.destination ?? undefined,
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['backups', activeServer?.id] });
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     },
   });
@@ -147,6 +166,8 @@ export default function BackupsScreen() {
               colors={colors}
               onRestore={() => handleRestore(backup)}
               onDelete={() => handleDelete(backup)}
+              onRetry={() => retryMutation.mutate(backup)}
+              retrying={retryMutation.isPending && retryMutation.variables?.id === backup.id}
             />
           ))
         )}
@@ -210,18 +231,29 @@ function BackupCard({
   colors,
   onRestore,
   onDelete,
+  onRetry,
+  retrying,
 }: {
   backup: Backup;
   colors: ReturnType<typeof useColors>;
   onRestore: () => void;
   onDelete: () => void;
+  onRetry: () => void;
+  retrying: boolean;
 }) {
   const running = backup.status === 'RUNNING' || backup.status === 'VERIFYING';
+  const failed = backup.status === 'FAILED';
+
+  // Pick icon colour by status
+  const iconColor = failed ? colors.red : colors.amber;
+  const iconBg = failed ? `${colors.red}15` : `${colors.amber}15`;
+  const iconBorder = failed ? `${colors.red}30` : `${colors.amber}30`;
+
   return (
-    <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+    <View style={[styles.card, { backgroundColor: colors.card, borderColor: failed ? `${colors.red}30` : colors.border }]}>
       <View style={styles.cardTop}>
-        <View style={[styles.cardIcon, { backgroundColor: `${colors.amber}15`, borderColor: `${colors.amber}30` }]}>
-          <Feather name="archive" size={18} color={colors.amber} />
+        <View style={[styles.cardIcon, { backgroundColor: iconBg, borderColor: iconBorder }]}>
+          <Feather name={failed ? 'alert-circle' : 'archive'} size={18} color={iconColor} />
         </View>
         <View style={styles.cardBody}>
           <Text style={[styles.cardTitle, { color: colors.foreground }]} numberOfLines={1}>{backup.name}</Text>
@@ -242,7 +274,10 @@ function BackupCard({
       </View>
 
       {backup.error && (
-        <Text style={[styles.errorText, { color: colors.red }]} numberOfLines={2}>{backup.error}</Text>
+        <View style={[styles.errorBox, { backgroundColor: `${colors.red}10`, borderColor: `${colors.red}25` }]}>
+          <Feather name="alert-triangle" size={12} color={colors.red} style={{ marginTop: 1 }} />
+          <Text style={[styles.errorText, { color: colors.red }]}>{backup.error}</Text>
+        </View>
       )}
 
       {!running && (
@@ -251,6 +286,20 @@ function BackupCard({
             <TouchableOpacity style={[styles.actionBtn, { borderColor: colors.border }]} onPress={onRestore}>
               <Feather name="rotate-ccw" size={14} color={colors.foreground} />
               <Text style={[styles.actionBtnText, { color: colors.foreground }]}>Restore</Text>
+            </TouchableOpacity>
+          )}
+          {failed && (
+            <TouchableOpacity
+              style={[styles.actionBtn, { borderColor: `${colors.primary}40`, opacity: retrying ? 0.6 : 1 }]}
+              onPress={onRetry}
+              disabled={retrying}
+            >
+              {retrying ? (
+                <ActivityIndicator size="small" color={colors.primary} />
+              ) : (
+                <Feather name="refresh-cw" size={14} color={colors.primary} />
+              )}
+              <Text style={[styles.actionBtnText, { color: colors.primary }]}>{retrying ? 'Retrying…' : 'Retry'}</Text>
             </TouchableOpacity>
           )}
           <TouchableOpacity style={[styles.actionBtn, { borderColor: `${colors.red}40` }]} onPress={onDelete}>
@@ -287,7 +336,8 @@ const styles = StyleSheet.create({
   cardSub: { fontFamily: 'Inter_400Regular', fontSize: 12, marginTop: 2 },
   cardMeta: { flexDirection: 'row', gap: 4, borderTopWidth: 1, paddingTop: 8 },
   metaText: { fontFamily: 'Inter_400Regular', fontSize: 12 },
-  errorText: { fontFamily: 'Inter_400Regular', fontSize: 12 },
+  errorBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, borderRadius: 8, borderWidth: 1, padding: 8 },
+  errorText: { fontFamily: 'Inter_400Regular', fontSize: 12, flex: 1 },
   cardActions: { flexDirection: 'row', gap: 8 },
   actionBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 8, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 6 },
   actionBtnText: { fontFamily: 'Inter_500Medium', fontSize: 13 },

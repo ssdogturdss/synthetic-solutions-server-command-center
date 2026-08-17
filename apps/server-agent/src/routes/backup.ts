@@ -128,6 +128,18 @@ router.post("/backup/run", async (req, res): Promise<void> => {
     let outPath: string;
     let sizeBytes: number | null = null;
 
+    // Ensure the backup directory is writable before starting any work.
+    // This surfaces ENOSPC / EACCES early with a clear message rather than
+    // letting the subprocess fail with an opaque exit code.
+    try {
+      await fs.access(BACKUP_BASE_DIR, fs.constants.W_OK);
+    } catch (accessErr: unknown) {
+      const e = accessErr as NodeJS.ErrnoException;
+      if (e.code === "ENOSPC") throw new Error("No disk space left on device — free up space on the server and retry");
+      if (e.code === "EACCES" || e.code === "EPERM") throw new Error("Permission denied writing to backup directory — check directory permissions");
+      // ENOENT means mkdir didn't run; let the backup proceed and fail with its own error.
+    }
+
     if (type === "nginx_config") {
       outPath = path.join(BACKUP_BASE_DIR, `${filename}.tar.gz`);
       const code = await streamCommand("tar", ["-czf", outPath, "/etc/nginx"], () => {}, { timeout: 60_000 });
