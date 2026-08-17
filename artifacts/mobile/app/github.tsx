@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   ActivityIndicator,
   Alert,
@@ -37,7 +38,24 @@ export default function GitHubScreen() {
   const [selectedServer, setSelectedServer] = useState<Server | null>(null);
   const [selectedDeploymentType, setSelectedDeploymentType] = useState<string>('docker');
   const [internalPort, setInternalPort] = useState('3000');
+  const [lastDeploymentType, setLastDeploymentType] = useState<string>('docker');
+  const [lastInternalPort, setLastInternalPort] = useState<string>('3000');
   const topPad = Platform.OS === 'web' ? 67 : insets.top;
+
+  useEffect(() => {
+    AsyncStorage.multiGet(['lastDeploymentType', 'lastInternalPort']).then((pairs) => {
+      const type = pairs[0][1];
+      const port = pairs[1][1];
+      if (type) {
+        setLastDeploymentType(type);
+        setSelectedDeploymentType(type);
+      }
+      if (port) {
+        setLastInternalPort(port);
+        setInternalPort(port);
+      }
+    });
+  }, []);
 
   const DEPLOYMENT_TYPES = [
     { value: 'docker', label: 'Docker' },
@@ -111,6 +129,14 @@ export default function GitHubScreen() {
     },
     onSuccess: (result, variables) => {
       setShowDeploy(null);
+      // Persist the successful deployment type and port for next time
+      const portStr = String(variables.port);
+      AsyncStorage.multiSet([
+        ['lastDeploymentType', variables.deploymentType],
+        ['lastInternalPort', portStr],
+      ]);
+      setLastDeploymentType(variables.deploymentType);
+      setLastInternalPort(portStr);
       // Make the deploy target the active server so deploy-progress can poll it
       setActiveServer(variables.server);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -222,8 +248,8 @@ export default function GitHubScreen() {
                   setShowDeploy(repo);
                   setSelectedBranch(repo.defaultBranch);
                   setSelectedServer(activeServer ?? serversQuery.data?.[0] ?? null);
-                  setSelectedDeploymentType('docker');
-                  setInternalPort('3000');
+                  setSelectedDeploymentType(lastDeploymentType);
+                  setInternalPort(lastInternalPort);
                 }}
               />
             ))}
@@ -334,7 +360,11 @@ export default function GitHubScreen() {
                         { borderColor: selectedDeploymentType === dt.value ? colors.primary : colors.border },
                         selectedDeploymentType === dt.value && { backgroundColor: `${colors.primary}15` },
                       ]}
-                      onPress={() => setSelectedDeploymentType(dt.value)}
+                      onPress={() => {
+                        setSelectedDeploymentType(dt.value);
+                        setLastDeploymentType(dt.value);
+                        AsyncStorage.setItem('lastDeploymentType', dt.value);
+                      }}
                     >
                       <Text style={[styles.branchText, { color: selectedDeploymentType === dt.value ? colors.primary : colors.foreground }]}>{dt.label}</Text>
                     </TouchableOpacity>
@@ -350,7 +380,11 @@ export default function GitHubScreen() {
                 placeholder="3000"
                 placeholderTextColor={colors.mutedForeground}
                 value={internalPort}
-                onChangeText={setInternalPort}
+                onChangeText={(val) => {
+                  setInternalPort(val);
+                  setLastInternalPort(val);
+                  AsyncStorage.setItem('lastInternalPort', val);
+                }}
                 keyboardType="number-pad"
                 maxLength={5}
               />
