@@ -57,6 +57,25 @@ function AuthRedirect() {
   return null;
 }
 
+/**
+ * Watches for mid-session token refresh failures. When both the refresh token
+ * and all auto-login fallbacks are exhausted, this navigates the user to the
+ * Settings screen with a "Session expired" notice so they can re-enter their
+ * credentials — instead of silently seeing 401 errors on every tap.
+ */
+function SessionExpiredRedirect() {
+  const { sessionExpired, clearSessionExpired, isLoading } = useAuth();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (isLoading || !sessionExpired) return;
+    clearSessionExpired();
+    router.push({ pathname: '/(tabs)/settings', params: { sessionExpired: '1' } });
+  }, [sessionExpired, clearSessionExpired, isLoading, router]);
+
+  return null;
+}
+
 function NotificationSetup() {
   const { isAuthenticated } = useAuth();
   useNotifications(isAuthenticated);
@@ -67,6 +86,7 @@ function RootLayoutNav() {
   return (
     <>
       <AuthRedirect />
+      <SessionExpiredRedirect />
       <NotificationSetup />
       <Stack screenOptions={{ headerBackTitle: 'Back', headerShown: false }}>
         <Stack.Screen name="(auth)" options={{ headerShown: false }} />

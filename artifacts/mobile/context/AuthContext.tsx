@@ -52,6 +52,9 @@ interface AuthContextValue extends AuthState {
   register: (email: string, username: string, password: string, displayName?: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshAccessToken: () => Promise<string | null>;
+  /** True after a mid-session token refresh + auto-login both failed. Cleared by SessionExpiredRedirect after navigating. */
+  sessionExpired: boolean;
+  clearSessionExpired: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -61,7 +64,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [isLoading, setIsLoading]     = useState(true);
   const [savedEmail, setSavedEmail]   = useState<string | null>(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
   const tokenRef = useRef<string | null>(null);
+  /** Set to true after the bootstrap sequence finishes. Used to suppress sessionExpired during boot. */
+  const bootstrapCompleteRef = useRef(false);
 
   const updateToken = useCallback((token: string | null) => {
     tokenRef.current = token;
@@ -85,29 +91,48 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
   }, [updateToken]);
 
+  const clearSessionExpired = useCallback(() => setSessionExpired(false), []);
+
   const refreshAccessToken = useCallback(async (): Promise<string | null> => {
-    try {
-      const refreshToken = await SecureStore.getItemAsync(REFRESH_KEY);
-      if (!refreshToken) return null;
-      const pair = await api.auth.refresh(refreshToken);
-      await saveTokens(pair.accessToken, pair.refreshToken);
-      return pair.accessToken;
-    } catch {
-      // Refresh token rejected (session deleted, DB reset, etc.) — wipe stale tokens
-      await clearTokens();
-      // Silent fallback: try server-managed auto-login so the user never sees a
-      // 401 banner mid-session. The 401 handler in api.ts will retry the original
-      // request with the new token if this succeeds.
+    // Step 1: Try the stored refresh token.
+    const storedRefresh = await SecureStore.getItemAsync(REFRESH_KEY);
+    if (storedRefresh) {
       try {
-        const res = await api.auth.autoLogin();
+        const pair = await api.auth.refresh(storedRefresh);
+        await saveTokens(pair.accessToken, pair.refreshToken);
+        return pair.accessToken;
+      } catch {
+        // Refresh token invalid / session cleared server-side.
+        await clearTokens();
+      }
+    }
+
+    // Step 2: Refresh failed (or no refresh token) — try saved credentials.
+    try {
+      const savedMail = await SecureStore.getItemAsync(EMAIL_KEY);
+      const savedPass = await SecureStore.getItemAsync(PASS_KEY);
+      if (savedMail && savedPass) {
+        const res = await api.auth.login({ email: savedMail, password: savedPass });
         await saveTokens(res.accessToken, res.refreshToken);
         setUser(res.user);
         return res.accessToken;
-      } catch {
-        // ADMIN_AUTO_LOGIN disabled (403) or server unreachable — stay logged out
-        return null;
       }
+    } catch {}
+
+    // Step 3: Try server-managed auto-login (ADMIN_AUTO_LOGIN=true).
+    try {
+      const res = await api.auth.autoLogin();
+      await saveTokens(res.accessToken, res.refreshToken);
+      setUser(res.user);
+      return res.accessToken;
+    } catch {}
+
+    // All recovery paths exhausted. Signal session expired only after bootstrap
+    // is complete so we don't fire this during the initial auth sequence.
+    if (bootstrapCompleteRef.current) {
+      setSessionExpired(true);
     }
+    return null;
   }, [saveTokens, clearTokens]);
 
   // Register the refresh callback AFTER refreshAccessToken is declared —
@@ -178,6 +203,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch {
         // Ignore all errors; app opens in unauthenticated state
       } finally {
+        bootstrapCompleteRef.current = true;
         if (!cancelled) setIsLoading(false);
       }
     })();
@@ -245,13 +271,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     isLoading,
     isAuthenticated: !!user,
     savedEmail,
+    sessionExpired,
     setupCredentials,
     clearCredentials,
+    clearSessionExpired,
     login,
     register,
     logout,
     refreshAccessToken,
-  }), [user, accessToken, isLoading, savedEmail, setupCredentials, clearCredentials, login, register, logout, refreshAccessToken]);
+  }), [user, accessToken, isLoading, savedEmail, sessionExpired, setupCredentials, clearCredentials, clearSessionExpired, login, register, logout, refreshAccessToken]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

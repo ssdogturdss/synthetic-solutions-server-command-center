@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { Feather } from '@expo/vector-icons';
+import { useLocalSearchParams } from 'expo-router';
 import { useColors } from '@/hooks/useColors';
 import { useAuth } from '@/context/AuthContext';
 import { useServer } from '@/context/ServerContext';
@@ -27,6 +28,8 @@ export default function SettingsScreen() {
   const { user, isAuthenticated, savedEmail, setupCredentials, clearCredentials } = useAuth();
   const { activeServer } = useServer();
   const queryClient = useQueryClient();
+  const { sessionExpired } = useLocalSearchParams<{ sessionExpired?: string }>();
+  const showSessionExpiredBanner = sessionExpired === '1';
 
   const topPad = Platform.OS === 'web' ? 67 : insets.top;
 
@@ -137,6 +140,15 @@ export default function SettingsScreen() {
       <View style={[styles.header, { backgroundColor: colors.background, borderBottomColor: colors.border, paddingTop: topPad + 12 }]}>
         <Text style={[styles.headerTitle, { color: colors.foreground }]}>Settings</Text>
       </View>
+
+      {showSessionExpiredBanner && (
+        <View style={[styles.sessionExpiredBanner, { backgroundColor: colors.amber + '22', borderColor: colors.amber }]}>
+          <Feather name="alert-triangle" size={16} color={colors.amber} />
+          <Text style={[styles.sessionExpiredText, { color: colors.amber }]}>
+            Session expired — please re-enter your credentials to stay logged in.
+          </Text>
+        </View>
+      )}
 
       <ScrollView
         contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 100 }]}
@@ -513,4 +525,8 @@ const styles = StyleSheet.create({
   // Notifications
   notifRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 4 },
   notifLabel: { flex: 1, fontFamily: 'Inter_400Regular', fontSize: 14 },
+
+  // Session expired banner
+  sessionExpiredBanner: { flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 16, marginTop: 8, marginBottom: 4, borderRadius: 10, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 10 },
+  sessionExpiredText: { fontFamily: 'Inter_500Medium', fontSize: 13, flex: 1, lineHeight: 18 },
 });
