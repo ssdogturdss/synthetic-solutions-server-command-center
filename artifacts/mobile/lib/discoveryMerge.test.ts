@@ -297,3 +297,213 @@ describe('upsertMdnsServer', () => {
     expect(merged.filter((s) => s.ip === serverA.ip)).toHaveLength(1);
   });
 });
+
+// ---------------------------------------------------------------------------
+// 7. Burst / rapid-fire upserts — many events for multiple IPs in quick
+//    succession must produce a consistent, deduplicated final list.
+// ---------------------------------------------------------------------------
+
+describe('burst upserts — rapid-fire mDNS events', () => {
+  // ── 7a. No duplicates after burst of new-IP events ──────────────────────
+
+  it('contains each IP exactly once after a burst of new-IP events', () => {
+    const ips = Array.from({ length: 10 }, (_, i) => `192.168.1.${i + 1}`);
+    const servers: DiscoveredServer[] = ips.map((ip) => ({ ip }));
+
+    // Fire all events sequentially, simulating rapid resolution.
+    let state: DiscoveredServer[] = [];
+    for (const s of servers) {
+      ({ list: state } = upsertMdnsServer(state, s));
+    }
+
+    expect(state).toHaveLength(10);
+    const uniqueIps = new Set(state.map((s) => s.ip));
+    expect(uniqueIps.size).toBe(10);
+  });
+
+  it('contains no duplicates when the same IP is re-fired many times in a burst', () => {
+    const burst: DiscoveredServer[] = Array.from({ length: 20 }, (_, i) => ({
+      ip: serverA.ip,
+      management: { host: `host-${i}.example.com`, port: 443, scheme: 'https' as const },
+    }));
+
+    let state: DiscoveredServer[] = [];
+    for (const s of burst) {
+      ({ list: state } = upsertMdnsServer(state, s));
+    }
+
+    expect(state).toHaveLength(1);
+    expect(state[0].ip).toBe(serverA.ip);
+  });
+
+  // ── 7b. Last event wins for metadata ────────────────────────────────────
+
+  it('stores the metadata from the last event in a burst, not an earlier one', () => {
+    const events: DiscoveredServer[] = [
+      { ip: serverA.ip, management: { host: 'first.example.com',  port: 443,  scheme: 'https' } },
+      { ip: serverA.ip, management: { host: 'second.example.com', port: 8080, scheme: 'http'  } },
+      { ip: serverA.ip, management: { host: 'third.example.com',  port: 9443, scheme: 'https' } },
+      { ip: serverA.ip, management: { host: 'last.example.com',   port: 1234, scheme: 'http'  } },
+    ];
+
+    let state: DiscoveredServer[] = [];
+    for (const ev of events) {
+      ({ list: state } = upsertMdnsServer(state, ev));
+    }
+
+    expect(state).toHaveLength(1);
+    expect(state[0].management?.host).toBe('last.example.com');
+    expect(state[0].management?.port).toBe(1234);
+    expect(state[0].management?.scheme).toBe('http');
+  });
+
+  it('last-writer-wins across multiple interleaved IPs in a burst', () => {
+    // Interleave updates for serverA and serverB, each with multiple metadata revisions.
+    const events: DiscoveredServer[] = [
+      { ip: serverA.ip, management: { host: 'a-v1.example.com', port: 443,  scheme: 'https' } },
+      { ip: serverB.ip, management: { host: 'b-v1.example.com', port: 80,   scheme: 'http'  } },
+      { ip: serverA.ip, management: { host: 'a-v2.example.com', port: 8443, scheme: 'https' } },
+      { ip: serverB.ip, management: { host: 'b-v2.example.com', port: 8080, scheme: 'http'  } },
+      { ip: serverA.ip, management: { host: 'a-v3.example.com', port: 9000, scheme: 'http'  } },
+    ];
+
+    let state: DiscoveredServer[] = [];
+    for (const ev of events) {
+      ({ list: state } = upsertMdnsServer(state, ev));
+    }
+
+    expect(state).toHaveLength(2);
+
+    const entryA = state.find((s) => s.ip === serverA.ip);
+    expect(entryA?.management?.host).toBe('a-v3.example.com');
+    expect(entryA?.management?.port).toBe(9000);
+
+    const entryB = state.find((s) => s.ip === serverB.ip);
+    expect(entryB?.management?.host).toBe('b-v2.example.com');
+    expect(entryB?.management?.port).toBe(8080);
+  });
+
+  it('handles a randomised burst of events across many IPs without duplicates', () => {
+    // Build a pool of IPs and multiple events per IP with varying metadata.
+    const ipPool = Array.from({ length: 5 }, (_, i) => `10.0.0.${i + 1}`);
+    const allEvents: DiscoveredServer[] = [];
+    for (const ip of ipPool) {
+      for (let rev = 1; rev <= 6; rev++) {
+        allEvents.push({
+          ip,
+          management: { host: `host-${rev}.${ip}.example.com`, port: 8000 + rev, scheme: 'https' },
+        });
+      }
+    }
+
+    // Shuffle deterministically using a simple Fisher-Yates with a fixed seed sequence.
+    const shuffled = [...allEvents];
+    const swapOrder = [29, 14, 7, 22, 3, 18, 11, 26, 5, 20, 13, 28, 1, 16, 9, 24, 2, 17, 10, 25,
+                       4, 19, 12, 27, 6, 21, 0, 15, 8, 23];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = swapOrder[i % swapOrder.length] % (i + 1);
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+
+    let state: DiscoveredServer[] = [];
+    for (const ev of shuffled) {
+      ({ list: state } = upsertMdnsServer(state, ev));
+    }
+
+    // Each IP must appear exactly once.
+    expect(state).toHaveLength(ipPool.length);
+    const uniqueIps = new Set(state.map((s) => s.ip));
+    expect(uniqueIps.size).toBe(ipPool.length);
+  });
+
+  // ── 7c. Round-trip: upsertMdnsServer → mergeDiscoveredServers under burst ──
+
+  it('round-trip: merged list has no duplicates after burst upserts across mDNS and subnet', () => {
+    // Simulate a burst of mDNS re-advertisements for serverA while the subnet
+    // scan has already found both serverA and serverC.
+    const burstEvents: DiscoveredServer[] = [
+      { ip: serverA.ip, management: { host: 'a-burst-1.example.com', port: 443,  scheme: 'https' } },
+      { ip: serverA.ip, management: { host: 'a-burst-2.example.com', port: 8443, scheme: 'https' } },
+      { ip: serverB.ip, management: { host: 'b-burst-1.example.com', port: 80,   scheme: 'http'  } },
+      { ip: serverA.ip, management: { host: 'a-burst-3.example.com', port: 9443, scheme: 'https' } },
+      { ip: serverB.ip, management: { host: 'b-burst-2.example.com', port: 8080, scheme: 'http'  } },
+    ];
+
+    let mdnsState: DiscoveredServer[] = [];
+    for (const ev of burstEvents) {
+      ({ list: mdnsState } = upsertMdnsServer(mdnsState, ev));
+    }
+
+    const subnetResults: DiscoveredServer[] = [serverA_subnet, serverB_subnet, serverC];
+    const merged = mergeDiscoveredServers(mdnsState, subnetResults);
+
+    // No IP should appear more than once.
+    const ips = merged.map((s) => s.ip);
+    expect(new Set(ips).size).toBe(ips.length);
+
+    // Total: A (mDNS), B (mDNS), C (subnet-only) = 3 entries.
+    expect(merged).toHaveLength(3);
+
+    // mDNS entries appear before subnet-only entries.
+    const mdnsIps = mdnsState.map((s) => s.ip);
+    const cIdx = merged.findIndex((s) => s.ip === serverC.ip);
+    const lastMdnsIdx = Math.max(...mdnsIps.map((ip) => merged.findIndex((s) => s.ip === ip)));
+    expect(cIdx).toBeGreaterThan(lastMdnsIdx);
+  });
+
+  it('round-trip: last burst event metadata is reflected in the merged output', () => {
+    const events: DiscoveredServer[] = [
+      { ip: serverA.ip, management: { host: 'a-stale.example.com',  port: 80,   scheme: 'http'  } },
+      { ip: serverA.ip, management: { host: 'a-latest.example.com', port: 9443, scheme: 'https' } },
+    ];
+
+    let mdnsState: DiscoveredServer[] = [];
+    for (const ev of events) {
+      ({ list: mdnsState } = upsertMdnsServer(mdnsState, ev));
+    }
+
+    const merged = mergeDiscoveredServers(mdnsState, [serverA_subnet, serverC]);
+
+    const entry = merged.find((s) => s.ip === serverA.ip);
+    expect(entry?.management?.host).toBe('a-latest.example.com');
+    expect(entry?.management?.port).toBe(9443);
+    // Subnet entry for the same IP must be suppressed.
+    expect(merged.filter((s) => s.ip === serverA.ip)).toHaveLength(1);
+  });
+
+  it('round-trip: all IPs from a large burst appear exactly once in the final merged list', () => {
+    const mDnsIps = Array.from({ length: 8 }, (_, i) => `192.168.2.${i + 1}`);
+    const subnetOnlyIps = Array.from({ length: 4 }, (_, i) => `192.168.2.${i + 9}`);
+
+    // Build burst: each mDNS IP fires 5 events.
+    let mdnsState: DiscoveredServer[] = [];
+    for (let rev = 1; rev <= 5; rev++) {
+      for (const ip of mDnsIps) {
+        const ev: DiscoveredServer = {
+          ip,
+          management: { host: `${ip}-rev${rev}.example.com`, port: 8000 + rev, scheme: 'https' },
+        };
+        ({ list: mdnsState } = upsertMdnsServer(mdnsState, ev));
+      }
+    }
+
+    const subnetResults: DiscoveredServer[] = [
+      // Include all mDNS IPs (should be suppressed) plus subnet-only IPs.
+      ...mDnsIps.map((ip) => ({ ip })),
+      ...subnetOnlyIps.map((ip) => ({ ip })),
+    ];
+
+    const merged = mergeDiscoveredServers(mdnsState, subnetResults);
+
+    const allIps = merged.map((s) => s.ip);
+    expect(new Set(allIps).size).toBe(allIps.length); // no duplicates
+
+    const expectedTotal = mDnsIps.length + subnetOnlyIps.length;
+    expect(merged).toHaveLength(expectedTotal);
+
+    // mDNS IPs appear before subnet-only IPs.
+    const firstSubnetOnlyIdx = merged.findIndex((s) => subnetOnlyIps.includes(s.ip));
+    const lastMdnsIdx = Math.max(...mDnsIps.map((ip) => merged.findIndex((s) => s.ip === ip)));
+    expect(firstSubnetOnlyIdx).toBeGreaterThan(lastMdnsIdx);
+  });
+});
