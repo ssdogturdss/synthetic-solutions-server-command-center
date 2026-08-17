@@ -14,6 +14,9 @@ import systemRouter from "./system";
 import filesRouter from "./files";
 import logsRouter from "./logs";
 import nginxProxyRouter from "./nginx";
+import aiRouter from "./ai";
+import sessionsRouter from "./sessions";
+import githubRouter from "./github";
 
 const router: IRouter = Router();
 
@@ -32,5 +35,8 @@ router.use(systemRouter);
 router.use(filesRouter);
 router.use(logsRouter);
 router.use(nginxProxyRouter);
+router.use(aiRouter);
+router.use(sessionsRouter);
+router.use(githubRouter);
 
 export default router;

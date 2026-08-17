@@ -18,4 +18,18 @@ config.resolver.nodeModulesPaths = [
 // Ensure Metro can resolve workspace packages
 config.resolver.disableHierarchicalLookup = false;
 
+// Block temp directories that OpenAI (and other packages) create during install.
+// These are cleaned up post-install, causing Metro's file watcher to fail.
+const originalBlockList = config.resolver.blockList ?? [];
+const blockListEntries = Array.isArray(originalBlockList)
+  ? originalBlockList
+  : [originalBlockList];
+
+config.resolver.blockList = [
+  ...blockListEntries,
+  // Block any _tmp_ directories that openai or similar packages create
+  /node_modules\/openai_tmp_\d+\/.*/,
+  /node_modules\/\.cache\/.*/,
+];
+
 module.exports = config;

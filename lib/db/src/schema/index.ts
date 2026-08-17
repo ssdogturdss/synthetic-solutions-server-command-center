@@ -11,3 +11,5 @@ export * from "./audit-events";
 export * from "./backups";
 export * from "./jobs";
 export * from "./settings";
+export * from "./conversations";
+export * from "./messages";

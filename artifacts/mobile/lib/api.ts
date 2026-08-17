@@ -364,6 +364,7 @@ export interface Backup {
   destination?: string | null;
   destinationType: string;
   completedAt?: string | null;
+  verifiedAt?: string | null;
   error?: string | null;
   createdAt: string;
 }
@@ -387,6 +388,72 @@ export interface AuditEvent {
   result: string;
   ipAddress?: string | null;
   createdAt: string;
+}
+
+export interface Session {
+  id: number;
+  userAgent?: string | null;
+  ipAddress?: string | null;
+  expiresAt: string;
+  createdAt: string;
+}
+
+// GitHub types
+export interface GitHubStatus {
+  connected: boolean;
+  login?: string;
+  name?: string;
+  avatarUrl?: string;
+}
+
+export interface GitHubRepo {
+  id: number;
+  fullName: string;
+  name: string;
+  private: boolean;
+  description?: string | null;
+  url: string;
+  defaultBranch: string;
+  updatedAt: string;
+  language?: string | null;
+  stars: number;
+}
+
+export interface GitHubBranch {
+  name: string;
+  sha: string;
+}
+
+// AI assistant types
+export interface AiOperation {
+  id: string;
+  type: string;
+  description: string;
+  destructive: boolean;
+  resourceName?: string | null;
+  endpoint: string;
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  payload?: Record<string, unknown>;
+}
+
+export interface AiPlan {
+  intent: string;
+  operations: AiOperation[];
+  summary: string;
+  requiresConfirmation: boolean;
+  clarifyQuestion?: string | null;
+}
+
+export interface AiPlanResponse {
+  plan: AiPlan;
+  serverId: number;
+}
+
+export interface AiExecuteResult {
+  operationId: string;
+  status: number;
+  ok: boolean;
+  body?: unknown;
 }
 
 // ─── File manager types ───────────────────────────────────────────────────────
@@ -622,26 +689,70 @@ export const api = {
 
   backups: {
     list: (serverId: number) => request<Backup[]>(`/api/servers/${serverId}/backups`),
-    create: (serverId: number, body: { name: string; type: string; destinationType?: string }) =>
+    get: (serverId: number, id: number) => request<Backup>(`/api/servers/${serverId}/backups/${id}`),
+    create: (serverId: number, body: { name: string; type: string; destinationType?: string; destination?: string; targetId?: string }) =>
       request<{ backup: Backup; jobId: number }>(`/api/servers/${serverId}/backups`, {
         method: 'POST', body: JSON.stringify(body),
+      }),
+    delete: (serverId: number, id: number) =>
+      request<void>(`/api/servers/${serverId}/backups/${id}`, { method: 'DELETE' }),
+    restore: (serverId: number, id: number) =>
+      request<{ ok: boolean; jobId: number }>(`/api/servers/${serverId}/backups/${id}/restore`, {
+        method: 'POST', body: JSON.stringify({ confirmed: true }),
       }),
   },
 
   credentials: {
     list: () => request<Credential[]>('/api/credentials'),
-    create: (body: { name: string; service: string; value: string }) =>
+    create: (body: { name: string; service: string; value: string; serverId?: number }) =>
       request<Credential>('/api/credentials', { method: 'POST', body: JSON.stringify(body) }),
+    rotate: (id: number, value: string) =>
+      request<{ ok: boolean }>(`/api/credentials/${id}/rotate`, { method: 'POST', body: JSON.stringify({ value }) }),
     delete: (id: number) => request<void>(`/api/credentials/${id}`, { method: 'DELETE' }),
   },
 
   audit: {
-    list: (params?: { limit?: number; serverId?: number }) => {
+    list: (params?: { limit?: number; serverId?: number; result?: string; action?: string }) => {
       const qs = new URLSearchParams();
       if (params?.limit) qs.set('limit', String(params.limit));
       if (params?.serverId) qs.set('serverId', String(params.serverId));
+      if (params?.result) qs.set('result', params.result);
+      if (params?.action) qs.set('action', params.action);
       return request<AuditEvent[]>(`/api/audit?${qs}`);
     },
+  },
+
+  sessions: {
+    list: () => request<Session[]>('/api/sessions'),
+    revoke: (id: number) => request<void>(`/api/sessions/${id}`, { method: 'DELETE' }),
+    revokeAll: (refreshToken?: string) =>
+      request<{ ok: boolean; revoked: number }>('/api/sessions', {
+        method: 'DELETE', body: JSON.stringify({ refreshToken }),
+      }),
+  },
+
+  github: {
+    status: () => request<GitHubStatus>('/api/github/status'),
+    authUrl: () => request<{ url: string; callbackUrl: string }>('/api/github/auth-url'),
+    connectPat: (token: string) =>
+      request<{ ok: boolean; login: string; name: string; avatarUrl: string }>('/api/github/connect', {
+        method: 'POST', body: JSON.stringify({ token }),
+      }),
+    disconnect: () => request<{ ok: boolean }>('/api/github/disconnect', { method: 'DELETE' }),
+    repos: (page = 1) => request<GitHubRepo[]>(`/api/github/repos?page=${page}`),
+    branches: (owner: string, repo: string) =>
+      request<GitHubBranch[]>(`/api/github/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/branches`),
+  },
+
+  ai: {
+    plan: (serverId: number, message: string, history?: Array<{ role: 'user' | 'assistant'; content: string }>) =>
+      request<AiPlanResponse>(`/api/servers/${serverId}/ai/plan`, {
+        method: 'POST', body: JSON.stringify({ message, history }),
+      }),
+    execute: (serverId: number, operation: AiOperation, confirmed = false) =>
+      request<AiExecuteResult>(`/api/servers/${serverId}/ai/execute`, {
+        method: 'POST', body: JSON.stringify({ operation, confirmed }),
+      }),
   },
 
   files: {

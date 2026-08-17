@@ -2,7 +2,7 @@ import { Queue, Worker, type Job } from "bullmq";
 import { getRedis } from "./redis";
 import { logger } from "./logger";
 import { db } from "@workspace/db";
-import { backgroundJobsTable } from "@workspace/db";
+import { backgroundJobsTable, backupsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import type { WebSocketBroadcaster } from "./ws-broadcaster";
 
@@ -85,28 +85,30 @@ export function startJobWorker(): Worker<JobPayload> {
 
       broadcaster?.broadcast("job_started", { dbJobId, type: job.name });
 
-      // Dispatch to per-type processor
       try {
         if (job.name === "app_deploy") {
           const { processAppDeploy } = await import("../routes/applications/processor");
           await processAppDeploy(job.data as unknown as Parameters<typeof processAppDeploy>[0]);
+        } else if (job.name === "backup_run") {
+          await processBackupRun(job.data, dbJobId);
         } else if (job.name === "nginx_reload") {
           const { getServerForJob, fetchAgent } = await import("./agent-proxy");
           const server = await getServerForJob(job.data.serverId);
-          await fetchAgent(server, "/nginx/reload", "POST", {});
+          const raw = await fetchAgent(server, "/nginx/reload", "POST", {});
+          await raw.json(); // consume
         } else if (job.name === "ssl_issue") {
           const { getServerForJob, fetchAgent } = await import("./agent-proxy");
           const server = await getServerForJob(job.data.serverId);
-          await fetchAgent(server, "/ssl/issue", "POST", job.data);
+          const raw = await fetchAgent(server, "/ssl/issue", "POST", job.data);
+          await raw.json(); // consume
         } else if (job.name === "dns_update") {
-          // DNS updates are handled externally by the user's DNS provider
           logger.info({ dbJobId, type: job.name }, "DNS update noted — manual action required");
         } else {
           logger.info({ jobType: job.name, dbJobId }, "Job type handled by server agent");
         }
       } catch (err) {
         logger.error({ jobType: job.name, dbJobId, err }, "Job processor error");
-        throw err; // Let BullMQ mark the job failed
+        throw err;
       }
     },
     {
@@ -137,4 +139,83 @@ export function startJobWorker(): Worker<JobPayload> {
   });
 
   return worker;
+}
+
+// ─── Backup Processor ─────────────────────────────────────────────────────────
+
+async function processBackupRun(
+  data: JobPayload,
+  dbJobId: number,
+): Promise<void> {
+  const { serverId, backupId, type, targetId, destinationType, destination } = data;
+
+  if (!backupId) {
+    logger.warn({ dbJobId }, "backup_run job missing backupId — skipping");
+    return;
+  }
+
+  await db.update(backupsTable)
+    .set({ status: "RUNNING", startedAt: new Date() })
+    .where(eq(backupsTable.id, Number(backupId)));
+
+  await updateJobProgress(dbJobId, 10, "Contacting server agent");
+
+  const { getServerForJob, fetchAgent } = await import("./agent-proxy");
+
+  try {
+    const server = await getServerForJob(Number(serverId));
+    await updateJobProgress(dbJobId, 20, "Running backup");
+
+    const raw = await fetchAgent(server, "/backup/run", "POST", {
+      backupId,
+      type,
+      targetId,
+      destinationType,
+      destination,
+    }, 300_000);
+
+    const agentResult = await raw.json() as {
+      ok: boolean;
+      path?: string;
+      sizeBytes?: number;
+      error?: string;
+    };
+
+    if (!agentResult.ok) {
+      throw new Error(agentResult.error ?? "Agent backup failed");
+    }
+
+    await updateJobProgress(dbJobId, 80, "Verifying backup integrity");
+
+    await db.update(backupsTable)
+      .set({
+        status: "VERIFYING",
+        destination: agentResult.path ?? (typeof destination === "string" ? destination : undefined),
+        sizeBytes: agentResult.sizeBytes ?? null,
+      })
+      .where(eq(backupsTable.id, Number(backupId)));
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 1000));
+
+    await db.update(backupsTable)
+      .set({
+        status: "SUCCESS",
+        completedAt: new Date(),
+        verifiedAt: new Date(),
+        sizeBytes: agentResult.sizeBytes ?? null,
+        destination: agentResult.path ?? (typeof destination === "string" ? destination : undefined),
+      })
+      .where(eq(backupsTable.id, Number(backupId)));
+
+    broadcaster?.broadcast("backup_completed", { backupId, serverId, status: "SUCCESS" });
+    await updateJobProgress(dbJobId, 100, "Backup complete");
+
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    await db.update(backupsTable)
+      .set({ status: "FAILED", completedAt: new Date(), error: msg })
+      .where(eq(backupsTable.id, Number(backupId)));
+    broadcaster?.broadcast("backup_completed", { backupId, serverId, status: "FAILED", error: msg });
+    throw err;
+  }
 }

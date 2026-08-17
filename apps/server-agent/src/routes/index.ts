@@ -10,6 +10,7 @@ import firewallRouter from "./firewall.js";
 import sshRouter from "./ssh.js";
 import deployRouter from "./deploy.js";
 import sslRouter from "./ssl.js";
+import backupRouter from "./backup.js";
 
 const router: IRouter = Router();
 
@@ -24,5 +25,6 @@ router.use(firewallRouter);
 router.use(sshRouter);
 router.use(deployRouter);
 router.use(sslRouter);
+router.use(backupRouter);
 
 export default router;

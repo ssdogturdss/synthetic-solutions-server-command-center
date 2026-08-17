@@ -122,6 +122,12 @@ export const ALLOWED_COMMAND_PREFIXES: readonly string[] = [
   "netstat -tlnp",
   "ss -tlnp",
   "curl --max-time",
+  // Backup operations — narrowly scoped
+  "tar -czf /var/backups/synthetic/",
+  "tar -xzf /var/backups/synthetic/",
+  "virsh snapshot-create-as",
+  "docker export",
+  "pg_dumpall",
 ] as const;
 
 export function isCommandAllowed(command: string): boolean {
