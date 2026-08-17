@@ -356,7 +356,17 @@ export default function EnrollScreen() {
                             <Feather name="server" size={14} color={colors.primary} />
                           </View>
                           <View style={styles.discoveredInfo}>
-                            <Text style={[styles.discoveredIp, { color: colors.foreground }]}>
+                            {s.displayName ? (
+                              <Text style={[styles.discoveredName, { color: colors.foreground }]}>
+                                {s.displayName}
+                              </Text>
+                            ) : null}
+                            <Text
+                              style={[
+                                s.displayName ? styles.discoveredHost : styles.discoveredIp,
+                                { color: s.displayName ? colors.mutedForeground : colors.foreground },
+                              ]}
+                            >
                               {s.management!.host}
                             </Text>
                             <Text style={[styles.discoveredLabel, { color: colors.mutedForeground }]}>
@@ -719,7 +729,9 @@ const styles = StyleSheet.create({
   discoveredCard: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 10, borderWidth: 1, padding: 12 },
   discoveredIcon: { width: 32, height: 32, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   discoveredInfo: { flex: 1 },
+  discoveredName: { fontFamily: 'Inter_700Bold', fontSize: 14, marginBottom: 1 },
   discoveredIp: { fontFamily: 'Inter_600SemiBold', fontSize: 14 },
+  discoveredHost: { fontFamily: 'Inter_400Regular', fontSize: 12, marginTop: 1 },
   discoveredLabel: { fontFamily: 'Inter_400Regular', fontSize: 12, marginTop: 1 },
 
   // No-results
