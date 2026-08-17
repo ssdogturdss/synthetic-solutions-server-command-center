@@ -64,8 +64,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     setApiTokenGetter(() => tokenRef.current);
-    setApiTokenRefresher(() => refreshAccessToken());
-  }, [refreshAccessToken]);
+  }, []);
 
   const saveTokens = useCallback(async (access: string, refresh: string) => {
     await SecureStore.setItemAsync(ACCESS_KEY, access);
@@ -92,6 +91,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return null;
     }
   }, [saveTokens, clearTokens]);
+
+  // Register the refresh callback AFTER refreshAccessToken is declared —
+  // placing this useEffect before the useCallback would cause a TDZ crash in Hermes.
+  useEffect(() => {
+    setApiTokenRefresher(() => refreshAccessToken());
+  }, [refreshAccessToken]);
 
   // ── Bootstrap: restore / auto-login on every app start ──────────────────────
   useEffect(() => {
