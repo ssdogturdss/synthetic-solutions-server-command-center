@@ -8,6 +8,8 @@ import filesRouter from "./files.js";
 import logsRouter from "./logs.js";
 import firewallRouter from "./firewall.js";
 import sshRouter from "./ssh.js";
+import deployRouter from "./deploy.js";
+import sslRouter from "./ssl.js";
 
 const router: IRouter = Router();
 
@@ -20,5 +22,7 @@ router.use(filesRouter);
 router.use(logsRouter);
 router.use(firewallRouter);
 router.use(sshRouter);
+router.use(deployRouter);
+router.use(sslRouter);
 
 export default router;

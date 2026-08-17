@@ -277,6 +277,59 @@ export interface Application {
   updatedAt: string;
 }
 
+export interface Application {
+  id: number;
+  serverId: number;
+  name: string;
+  domain?: string | null;
+  status: 'DEPLOYING' | 'RUNNING' | 'STOPPED' | 'FAILED' | 'BUILDING';
+  deploymentType: string;
+  source?: Record<string, unknown> | null;
+  containerName?: string | null;
+  internalPort?: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Deployment {
+  id: number;
+  applicationId: number;
+  serverId: number;
+  status: 'QUEUED' | 'CLONING' | 'BUILDING' | 'STARTING' | 'CONFIGURING' | 'HEALTH_CHECK' | 'SUCCESS' | 'FAILED' | 'ROLLED_BACK';
+  source?: Record<string, unknown> | null;
+  commitSha?: string | null;
+  log?: string | null;
+  triggeredBy?: number | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  createdAt: string;
+}
+
+export interface NginxConfig {
+  name: string;
+  isEnabled: boolean;
+  path: string;
+  mtime?: string | null;
+}
+
+export interface SslCert {
+  name: string;
+  domains: string[];
+  expiresAt: string | null;
+  path: string | null;
+}
+
+export interface DnsRecord {
+  id: number;
+  domainId: number;
+  type: 'A' | 'AAAA' | 'CNAME' | 'TXT' | 'MX' | 'NS' | 'SRV';
+  name: string;
+  value: string;
+  ttl: number;
+  priority?: number | null;
+  createdAt: string;
+}
+
 export interface Domain {
   id: number;
   serverId: number;
@@ -484,14 +537,87 @@ export const api = {
 
   applications: {
     list: (serverId: number) => request<Application[]>(`/api/servers/${serverId}/applications`),
+    get: (serverId: number, id: number) => request<Application>(`/api/servers/${serverId}/applications/${id}`),
+    create: (serverId: number, body: {
+      name: string;
+      source: { type: string; url?: string; repo?: string; branch?: string; image?: string };
+      deploymentType?: string;
+      domain?: string;
+      enableSsl?: boolean;
+      internalPort?: number;
+    }) =>
+      request<{ application: Application; deployment: Deployment; jobId: number }>(
+        `/api/servers/${serverId}/applications`,
+        { method: 'POST', body: JSON.stringify(body) },
+      ),
+    action: (serverId: number, id: number, action: 'start' | 'stop' | 'restart' | 'redeploy') =>
+      request<{ ok: boolean; action: string; jobId?: number }>(
+        `/api/servers/${serverId}/applications/${id}/${action}`,
+        { method: 'POST', body: JSON.stringify({}) },
+      ),
+    deployments: (serverId: number, appId: number) =>
+      request<Deployment[]>(`/api/servers/${serverId}/applications/${appId}/deployments`),
+    delete: (serverId: number, id: number) =>
+      request<void>(`/api/servers/${serverId}/applications/${id}`, { method: 'DELETE' }),
   },
 
   domains: {
     list: (serverId: number) => request<Domain[]>(`/api/servers/${serverId}/domains`),
+    create: (serverId: number, body: { name: string; dnsProvider?: string }) =>
+      request<Domain>(`/api/servers/${serverId}/domains`, { method: 'POST', body: JSON.stringify(body) }),
+    records: (serverId: number, domainId: number) =>
+      request<DnsRecord[]>(`/api/servers/${serverId}/domains/${domainId}/records`),
+    createRecord: (serverId: number, domainId: number, body: { type: string; name: string; value: string; ttl?: number; priority?: number }) =>
+      request<DnsRecord>(`/api/servers/${serverId}/domains/${domainId}/records`, {
+        method: 'POST', body: JSON.stringify(body),
+      }),
+    deleteRecord: (serverId: number, domainId: number, recordId: number) =>
+      request<void>(`/api/servers/${serverId}/domains/${domainId}/records/${recordId}`, { method: 'DELETE' }),
   },
 
   nginx: {
+    /** DB-backed nginx rules */
     list: (serverId: number) => request<NginxRule[]>(`/api/servers/${serverId}/nginx-rules`),
+    deleteRule: (serverId: number, id: number) =>
+      request<void>(`/api/servers/${serverId}/nginx-rules/${id}`, { method: 'DELETE' }),
+
+    /** Live agent NGINX config management */
+    configs: (serverId: number) =>
+      request<NginxConfig[]>(`/api/servers/${serverId}/nginx/configs`),
+    writeConfig: (serverId: number, body: { name: string; domain: string; target: string; sslEnabled?: boolean }) =>
+      request<{ ok: boolean; name: string }>(`/api/servers/${serverId}/nginx/configs`, {
+        method: 'POST', body: JSON.stringify(body),
+      }),
+    reload: (serverId: number) =>
+      request<{ ok: boolean }>(`/api/servers/${serverId}/nginx/reload`, {
+        method: 'POST', body: JSON.stringify({}),
+      }),
+    enable: (serverId: number, name: string) =>
+      request<{ ok: boolean; name: string }>(
+        `/api/servers/${serverId}/nginx/enable/${encodeURIComponent(name)}`,
+        { method: 'POST', body: JSON.stringify({}) },
+      ),
+    disable: (serverId: number, name: string) =>
+      request<{ ok: boolean; name: string }>(
+        `/api/servers/${serverId}/nginx/disable/${encodeURIComponent(name)}`,
+        { method: 'POST', body: JSON.stringify({}) },
+      ),
+    deleteConfig: (serverId: number, name: string) =>
+      request<{ ok: boolean; name: string }>(
+        `/api/servers/${serverId}/nginx/configs/${encodeURIComponent(name)}`,
+        { method: 'DELETE' },
+      ),
+    sslCerts: (serverId: number) =>
+      request<{ certs: SslCert[] }>(`/api/servers/${serverId}/nginx/ssl/certs`),
+    sslIssue: (serverId: number, body: { domain: string; email?: string; useNginxPlugin?: boolean }) =>
+      request<{ ok: boolean; domain: string; certPath?: string; keyPath?: string }>(
+        `/api/servers/${serverId}/nginx/ssl/issue`,
+        { method: 'POST', body: JSON.stringify(body) },
+      ),
+    sslRenew: (serverId: number, body?: { domain?: string; force?: boolean }) =>
+      request<{ ok: boolean; output?: string }>(`/api/servers/${serverId}/nginx/ssl/renew`, {
+        method: 'POST', body: JSON.stringify(body ?? {}),
+      }),
   },
 
   backups: {

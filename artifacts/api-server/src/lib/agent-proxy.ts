@@ -232,6 +232,7 @@ async function requestToAgent(
   agentPath: string,
   method: string,
   body?: unknown,
+  timeoutMs?: number,
 ): Promise<{ ok: boolean; status: number; json(): Promise<unknown> }> {
   const safeScheme = (server.scheme ?? "https").toLowerCase();
 
@@ -261,7 +262,7 @@ async function requestToAgent(
         "Content-Type": "application/json",
         ...(bodyStr ? { "Content-Length": Buffer.byteLength(bodyStr) } : {}),
       },
-      timeout: 15_000,
+      timeout: timeoutMs ?? 15_000,
       // DNS pinning: the socket connects to the SSRF-validated IP.
       // This is Node's standard mechanism for providing a pre-resolved address
       // while preserving the hostname for TLS.
@@ -310,9 +311,10 @@ export async function fetchAgent(
   agentPath: string,
   method = "GET",
   body?: unknown,
+  timeoutMs?: number,
 ) {
   try {
-    return await requestToAgent(server, agentPath, method, body);
+    return await requestToAgent(server, agentPath, method, body, timeoutMs);
   } catch (err) {
     if (err instanceof AgentError) throw err;
     throw new AgentError(
@@ -350,6 +352,51 @@ export async function proxyAgent<T = unknown>(
   }
 
   return { data, status: res.status };
+}
+
+/**
+ * Retrieve a server record for use in job workers (no ownership check —
+ * the job was enqueued by an authenticated user; the server ID comes from
+ * our own database, not from user input at call time).
+ *
+ * Performs SSRF protection (DNS resolution + private-range block) just like
+ * `getOwnedServer`, so the agent connection is equally safe.
+ */
+export async function getServerForJob(serverId: number): Promise<OwnedServer> {
+  const [server] = await db
+    .select()
+    .from(serversTable)
+    .where(eq(serversTable.id, serverId))
+    .limit(1);
+
+  if (!server) {
+    throw new AgentError(404, `Server ${serverId} not found`);
+  }
+
+  let plaintextToken: string | null = null;
+  if (server.agentToken) {
+    try {
+      plaintextToken = decryptToken(server.agentToken);
+    } catch {
+      throw new AgentError(
+        503,
+        "Agent token decryption failed — the server must re-enroll",
+      );
+    }
+  }
+
+  const resolvedIp = await resolveAndValidate(server.host);
+
+  return {
+    id: server.id,
+    name: server.name,
+    host: server.host,
+    port: server.port,
+    scheme: (server.scheme ?? "https") as "https" | "http",
+    agentToken: plaintextToken,
+    resolvedIp,
+    ownerId: server.ownerId,
+  };
 }
 
 /** Send an appropriate HTTP response when the agent returns an error. */

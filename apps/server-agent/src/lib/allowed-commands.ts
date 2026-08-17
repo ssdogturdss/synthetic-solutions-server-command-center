@@ -53,7 +53,12 @@ export const ALLOWED_COMMAND_PREFIXES: readonly string[] = [
   "docker rm",
   "docker rmi",
   "docker pull",
+  "docker run",
+  "docker build",
+  "docker tag",
   "docker exec",
+  "docker port",
+  "docker rename",
   "docker-compose",
   "docker compose",
   // KVM/libvirt
@@ -93,6 +98,7 @@ export const ALLOWED_COMMAND_PREFIXES: readonly string[] = [
   "ufw disable",
   // SSL
   "certbot certonly",
+  "certbot --nginx",
   "certbot renew",
   "certbot certificates",
   // Git

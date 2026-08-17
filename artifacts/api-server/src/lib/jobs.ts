@@ -85,10 +85,29 @@ export function startJobWorker(): Worker<JobPayload> {
 
       broadcaster?.broadcast("job_started", { dbJobId, type: job.name });
 
-      // Job processing is handled by the server agent.
-      // This worker forwards the job to the agent via HTTP and streams progress.
-      // Actual implementation per job type is done in server agent routes.
-      logger.info({ jobType: job.name, dbJobId }, "Job delegated to server agent");
+      // Dispatch to per-type processor
+      try {
+        if (job.name === "app_deploy") {
+          const { processAppDeploy } = await import("../routes/applications/processor");
+          await processAppDeploy(job.data as unknown as Parameters<typeof processAppDeploy>[0]);
+        } else if (job.name === "nginx_reload") {
+          const { getServerForJob, fetchAgent } = await import("./agent-proxy");
+          const server = await getServerForJob(job.data.serverId);
+          await fetchAgent(server, "/nginx/reload", "POST", {});
+        } else if (job.name === "ssl_issue") {
+          const { getServerForJob, fetchAgent } = await import("./agent-proxy");
+          const server = await getServerForJob(job.data.serverId);
+          await fetchAgent(server, "/ssl/issue", "POST", job.data);
+        } else if (job.name === "dns_update") {
+          // DNS updates are handled externally by the user's DNS provider
+          logger.info({ dbJobId, type: job.name }, "DNS update noted — manual action required");
+        } else {
+          logger.info({ jobType: job.name, dbJobId }, "Job type handled by server agent");
+        }
+      } catch (err) {
+        logger.error({ jobType: job.name, dbJobId, err }, "Job processor error");
+        throw err; // Let BullMQ mark the job failed
+      }
     },
     {
       connection: getRedis(),

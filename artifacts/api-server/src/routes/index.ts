@@ -13,6 +13,7 @@ import dockerRouter from "./docker";
 import systemRouter from "./system";
 import filesRouter from "./files";
 import logsRouter from "./logs";
+import nginxProxyRouter from "./nginx";
 
 const router: IRouter = Router();
 
@@ -30,5 +31,6 @@ router.use(dockerRouter);
 router.use(systemRouter);
 router.use(filesRouter);
 router.use(logsRouter);
+router.use(nginxProxyRouter);
 
 export default router;

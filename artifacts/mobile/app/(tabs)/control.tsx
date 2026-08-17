@@ -105,6 +105,33 @@ export default function ControlScreen() {
       route: '/logs',
       available: !!activeServer && activeServer.status === 'ONLINE',
     },
+    {
+      id: 'apps',
+      title: 'App Deployments',
+      subtitle: 'Deploy & manage Git, Docker & compose apps',
+      icon: 'upload-cloud',
+      color: colors.green,
+      route: '/apps',
+      available: !!activeServer && activeServer.status === 'ONLINE',
+    },
+    {
+      id: 'nginx',
+      title: 'NGINX Manager',
+      subtitle: 'Proxy rules, configs & live reload',
+      icon: 'server',
+      color: colors.cyan,
+      route: '/nginx',
+      available: !!activeServer && activeServer.status === 'ONLINE',
+    },
+    {
+      id: 'domains',
+      title: 'Domains & SSL',
+      subtitle: 'DNS records, HTTPS certificates via certbot',
+      icon: 'globe',
+      color: colors.purple,
+      route: '/domains',
+      available: !!activeServer,
+    },
   ];
 
   const renderSection = (section: HubSection) => {
