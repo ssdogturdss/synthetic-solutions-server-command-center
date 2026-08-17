@@ -223,3 +223,71 @@ describe('probeHost — rejects non-private IPs without fetching', () => {
     fetchSpy.mockRestore();
   });
 });
+
+// ---------------------------------------------------------------------------
+// 9. mDNS spoofed public-IP — end-to-end guard integration test
+//
+// The mDNS browser path (task #51) is intended to call probeHost before
+// adding any discovered server to results.  These tests confirm that even
+// when a spoofed mDNS packet advertises a public IP, routing it through
+// probeHost (as any correct integration must) prevents a fetch from being
+// issued and keeps the server out of the results list.
+//
+// This is a defence-in-depth check: an mDNS integration that constructs a
+// DiscoveredServer directly — bypassing probeHost — would silently skip the
+// guard.  These tests document the expected contract so that future
+// integrations stay correct.
+// ---------------------------------------------------------------------------
+
+describe('mDNS spoofed public IP — probeHost guard holds end-to-end', () => {
+  // Simulates the mDNS callback receiving a record with a public IP and
+  // routing it through probeHost (the required integration pattern).
+  it.each([
+    ['1.2.3.4',          'generic public IP'],
+    ['8.8.8.8',          'Google DNS — well-known public IP'],
+    ['1.1.1.1',          'Cloudflare DNS — well-known public IP'],
+    ['203.0.113.1',      'TEST-NET-3 (RFC 5737) — documentation public range'],
+    ['198.51.100.1',     'TEST-NET-2 (RFC 5737) — documentation public range'],
+    ['172.32.0.1',       'just above 172.16–31 private range'],
+    ['172.15.255.255',   'just below 172.16 private range'],
+    ['11.0.0.1',         'just above 10.x private range'],
+  ])(
+    'does not fetch and returns null when mDNS reports public IP %s (%s)',
+    async (spoofedIp) => {
+      const fetchSpy = vi.spyOn(global, 'fetch');
+      const ctrl = new AbortController();
+
+      // Simulate the mDNS callback routing the advertised IP through probeHost.
+      const result = await probeHost(spoofedIp, ctrl.signal);
+
+      // Guard must block the request before any network I/O.
+      expect(fetchSpy).not.toHaveBeenCalled();
+      // Server must not be surfaced to the caller.
+      expect(result).toBeNull();
+
+      fetchSpy.mockRestore();
+    },
+  );
+
+  it('does not add a spoofed-public-IP mDNS record to the discovered list', async () => {
+    // Simulate what a correct mDNS integration would do:
+    // collect results via probeHost rather than constructing DiscoveredServer directly.
+    const fetchSpy = vi.spyOn(global, 'fetch');
+    const ctrl = new AbortController();
+
+    const publicIps = ['1.2.3.4', '8.8.8.8', '203.0.113.5'];
+    const discovered: Awaited<ReturnType<typeof probeHost>>[] = [];
+
+    for (const ip of publicIps) {
+      const server = await probeHost(ip, ctrl.signal);
+      if (server !== null) discovered.push(server);
+    }
+
+    // No fetch should have been attempted for any public IP.
+    expect(fetchSpy).not.toHaveBeenCalled();
+    // Results list must remain empty — public IPs must never be enrolled.
+    expect(discovered).toHaveLength(0);
+
+    fetchSpy.mockRestore();
+  });
+});

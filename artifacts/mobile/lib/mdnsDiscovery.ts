@@ -20,6 +20,7 @@
 
 import { Platform } from 'react-native';
 import type { DiscoveredServer } from './networkScan';
+import { isPrivateIpv4 } from './networkScan';
 
 export type MdnsFoundCallback = (server: DiscoveredServer) => void;
 /**
@@ -71,6 +72,12 @@ export function _buildMdnsHandlers(
     // service shape: { name, fullName, host, port, addresses: string[], txt: Record<string, string> }
     const ip: string | undefined = service?.addresses?.[0];
     if (!ip) return;
+
+    // Defense-in-depth: a spoofed or misconfigured mDNS packet could advertise
+    // a public or loopback IP.  Reject anything that is not a private RFC 1918
+    // address before calling onFound or recording the name→IP mapping, so that
+    // the mDNS path cannot bypass the scanner's private-network guard.
+    if (!isPrivateIpv4(ip)) return;
 
     // Record the mapping so we can resolve the IP on departure.
     if (service?.name) {

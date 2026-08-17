@@ -34,6 +34,15 @@ import { describe, it, expect, vi } from 'vitest';
 // _buildMdnsHandlers itself has no runtime dependency on Platform.
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 
+// mdnsDiscovery.ts now imports isPrivateIpv4 from networkScan.ts, which
+// transitively imports expo-network.  Stub expo-network so it can be loaded
+// in the Node/vitest environment without the native Expo module runtime.
+vi.mock('expo-network', () => ({
+  getNetworkStateAsync: vi.fn(),
+  getIpAddressAsync: vi.fn(),
+  NetworkStateType: { WIFI: 'WIFI' },
+}));
+
 import { _buildMdnsHandlers } from './mdnsDiscovery';
 import type { MdnsFoundCallback, MdnsLostCallback } from './mdnsDiscovery';
 
@@ -315,5 +324,89 @@ describe('onRemoved — re-resolve after departure', () => {
 
     expect(onFound).toHaveBeenCalledTimes(2); // both appearances reported
     expect(onLost).toHaveBeenCalledTimes(1);  // only one departure so far
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 13. Private-network guard — public, loopback, and malformed IPs rejected
+//
+// A spoofed or misconfigured mDNS packet could advertise a non-private IP.
+// The guard in onResolved must silently drop such records before calling
+// onFound or recording the name→IP mapping.  If the guard were absent, an
+// attacker on the LAN could inject a public endpoint into the discovery list.
+// ---------------------------------------------------------------------------
+
+describe('onResolved — private-network guard rejects non-private IPs', () => {
+  it.each([
+    // Public addresses
+    ['1.2.3.4',          'generic public IP'],
+    ['8.8.8.8',          'Google DNS'],
+    ['1.1.1.1',          'Cloudflare DNS'],
+    ['203.0.113.1',      'TEST-NET-3 (RFC 5737)'],
+    ['198.51.100.1',     'TEST-NET-2 (RFC 5737)'],
+    ['11.0.0.1',         'just above 10.x private range'],
+    ['172.32.0.1',       'just above 172.16–31 range'],
+    ['172.15.255.255',   'just below 172.16 range'],
+    // Loopback
+    ['127.0.0.1',        'canonical loopback'],
+    ['127.1.2.3',        'non-canonical loopback'],
+    ['127.255.255.255',  'broadcast of loopback range'],
+    // Malformed / non-canonical
+    ['010.0.0.1',        'leading-zero octet (octal bypass)'],
+    ['0x0a.0.0.1',       'hex first octet'],
+    ['',                 'empty string'],
+    ['not-an-ip',        'hostname string'],
+    ['::1',              'IPv6 loopback'],
+  ])(
+    'does NOT call onFound for spoofed address %s (%s)',
+    (_ip, _label) => {
+      const ip = _ip; // avoid lint warning on unused parameter
+      const onFound = vi.fn<MdnsFoundCallback>();
+      const { onResolved } = _buildMdnsHandlers(onFound);
+
+      onResolved({ name: 'Spoofed', addresses: [ip], txt: {} });
+
+      expect(onFound).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does NOT record name→IP mapping for a public IP (onLost cannot fire for it)', () => {
+    const onFound = vi.fn<MdnsFoundCallback>();
+    const onLost = vi.fn<MdnsLostCallback>();
+    const { onResolved, onRemoved } = _buildMdnsHandlers(onFound, onLost);
+
+    // Spoofed public-IP record arrives then "departs".
+    onResolved({ name: 'Spoofed', addresses: ['8.8.8.8'], txt: {} });
+    onRemoved('Spoofed');
+
+    // Guard must have prevented the name from being recorded — onLost must not fire.
+    expect(onFound).not.toHaveBeenCalled();
+    expect(onLost).not.toHaveBeenCalled();
+  });
+
+  it('accepts a valid private IP immediately before and after rejecting a public one', () => {
+    const onFound = vi.fn<MdnsFoundCallback>();
+    const { onResolved } = _buildMdnsHandlers(onFound);
+
+    // Public IP — rejected.
+    onResolved({ name: 'Bad',  addresses: ['8.8.8.8'],      txt: {} });
+    // Private IP — accepted.
+    onResolved({ name: 'Good', addresses: ['192.168.1.10'], txt: {} });
+    // Another public IP — rejected.
+    onResolved({ name: 'Bad2', addresses: ['1.1.1.1'],      txt: {} });
+
+    expect(onFound).toHaveBeenCalledOnce();
+    expect(onFound.mock.calls[0][0].ip).toBe('192.168.1.10');
+  });
+
+  it('accepts all three RFC 1918 ranges', () => {
+    const onFound = vi.fn<MdnsFoundCallback>();
+    const { onResolved } = _buildMdnsHandlers(onFound);
+
+    onResolved({ name: 'A', addresses: ['10.0.0.5'],      txt: {} });
+    onResolved({ name: 'B', addresses: ['172.16.50.1'],   txt: {} });
+    onResolved({ name: 'C', addresses: ['192.168.1.100'], txt: {} });
+
+    expect(onFound).toHaveBeenCalledTimes(3);
   });
 });
