@@ -40,6 +40,7 @@ export default function GitHubScreen() {
   const [internalPort, setInternalPort] = useState('3000');
   const [lastDeploymentType, setLastDeploymentType] = useState<string>('docker');
   const [lastInternalPort, setLastInternalPort] = useState<string>('3000');
+  const [repoSearch, setRepoSearch] = useState('');
   const topPad = Platform.OS === 'web' ? 67 : insets.top;
 
   useEffect(() => {
@@ -173,6 +174,14 @@ export default function GitHubScreen() {
 
   const connected = statusQuery.data?.connected;
 
+  const allRepos = reposQuery.data?.pages.flat() ?? [];
+  const filteredRepos = repoSearch.trim()
+    ? allRepos.filter((r) =>
+        r.name.toLowerCase().includes(repoSearch.trim().toLowerCase()) ||
+        r.fullName.toLowerCase().includes(repoSearch.trim().toLowerCase())
+      )
+    : allRepos;
+
   const portNum = parseInt(internalPort, 10);
   const portError = internalPort.trim() === ''
     ? 'Port is required'
@@ -245,23 +254,59 @@ export default function GitHubScreen() {
         {connected && (
           <>
             <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>Your Repositories</Text>
+
+            {/* Search bar */}
+            {(allRepos.length > 0 || repoSearch.length > 0) && (
+              <View style={[styles.searchBar, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                <Feather name="search" size={15} color={colors.mutedForeground} />
+                <TextInput
+                  style={[styles.searchInput, { color: colors.foreground }]}
+                  placeholder="Filter by name…"
+                  placeholderTextColor={colors.mutedForeground}
+                  value={repoSearch}
+                  onChangeText={setRepoSearch}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  clearButtonMode="while-editing"
+                  returnKeyType="search"
+                />
+                {repoSearch.length > 0 && (
+                  <TouchableOpacity onPress={() => setRepoSearch('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                    <Feather name="x" size={15} color={colors.mutedForeground} />
+                  </TouchableOpacity>
+                )}
+              </View>
+            )}
+
             {reposQuery.isLoading ? (
               <ActivityIndicator color={colors.primary} style={{ marginTop: 20 }} />
-            ) : reposQuery.data?.pages.flat().map((repo) => (
-              <RepoCard
-                key={repo.id}
-                repo={repo}
-                colors={colors}
-                canDeploy={!!serversQuery.data?.length}
-                onDeploy={() => {
-                  setShowDeploy(repo);
-                  setSelectedBranch(repo.defaultBranch);
-                  setSelectedServer(activeServer ?? serversQuery.data?.[0] ?? null);
-                  setSelectedDeploymentType(lastDeploymentType);
-                  setInternalPort(lastInternalPort);
-                }}
-              />
-            ))}
+            ) : (
+              <>
+                {filteredRepos.map((repo) => (
+                  <RepoCard
+                    key={repo.id}
+                    repo={repo}
+                    colors={colors}
+                    canDeploy={!!serversQuery.data?.length}
+                    onDeploy={() => {
+                      setShowDeploy(repo);
+                      setSelectedBranch(repo.defaultBranch);
+                      setSelectedServer(activeServer ?? serversQuery.data?.[0] ?? null);
+                      setSelectedDeploymentType(lastDeploymentType);
+                      setInternalPort(lastInternalPort);
+                    }}
+                  />
+                ))}
+                {/* Empty state: only when all pages loaded and nothing matches */}
+                {filteredRepos.length === 0 && repoSearch.trim().length > 0 && !reposQuery.hasNextPage && (
+                  <View style={[styles.emptySearch, { borderColor: colors.border }]}>
+                    <Feather name="search" size={20} color={colors.mutedForeground} />
+                    <Text style={[styles.emptySearchText, { color: colors.mutedForeground }]}>No repos match "{repoSearch}"</Text>
+                  </View>
+                )}
+              </>
+            )}
+            {/* Always show Load more when more pages exist, even during a search */}
             {reposQuery.hasNextPage && (
               <TouchableOpacity
                 style={[styles.loadMoreBtn, { borderColor: colors.border }]}
@@ -271,7 +316,9 @@ export default function GitHubScreen() {
                 {reposQuery.isFetchingNextPage ? (
                   <ActivityIndicator size="small" color={colors.primary} />
                 ) : (
-                  <Text style={[styles.loadMoreText, { color: colors.primary }]}>Load more</Text>
+                  <Text style={[styles.loadMoreText, { color: colors.primary }]}>
+                    {repoSearch.trim() ? 'Load more to expand search' : 'Load more'}
+                  </Text>
                 )}
               </TouchableOpacity>
             )}
@@ -542,4 +589,8 @@ const styles = StyleSheet.create({
   fieldError: { fontFamily: 'Inter_400Regular', fontSize: 12, marginTop: -4 },
   loadMoreBtn: { borderRadius: 12, borderWidth: 1, paddingVertical: 12, alignItems: 'center', justifyContent: 'center' },
   loadMoreText: { fontFamily: 'Inter_600SemiBold', fontSize: 14 },
+  searchBar: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 12, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10 },
+  searchInput: { flex: 1, fontFamily: 'Inter_400Regular', fontSize: 14, padding: 0 },
+  emptySearch: { borderRadius: 12, borderWidth: 1, borderStyle: 'dashed', paddingVertical: 32, alignItems: 'center', gap: 10 },
+  emptySearchText: { fontFamily: 'Inter_400Regular', fontSize: 14 },
 });
