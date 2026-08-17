@@ -81,8 +81,14 @@ export interface DiscoveredServer {
  *     agent on a non-standard port.
  */
 export function isPrivateIpv4(ip: string): boolean {
-  const parts = ip.split('.').map(Number);
-  if (parts.length !== 4 || parts.some((n) => isNaN(n) || n < 0 || n > 255)) return false;
+  const octets = ip.split('.');
+  if (octets.length !== 4) return false;
+  // Reject leading zeros and any non-canonical decimal form (e.g. '010', '0x0a').
+  // URL parsers (WHATWG) interpret leading-zero octets as octal, so '010.0.0.1'
+  // would pass the range check as 10 but resolve to 8.0.0.1 in a fetch URL.
+  if (octets.some((o) => !/^(0|[1-9]\d*)$/.test(o))) return false;
+  const parts = octets.map(Number);
+  if (parts.some((n) => n < 0 || n > 255)) return false;
   const [a, b] = parts;
   // Explicitly reject loopback (127.0.0.0/8) — not a routable private range.
   if (a === 127) return false;
@@ -141,12 +147,19 @@ function subnetPrefix(ip: string): string {
  * Returns a DiscoveredServer (with optional management metadata) if the host
  * runs a synthetic-agent, or null otherwise.
  */
-async function probeHost(
+export async function probeHost(
   ip: string,
   signal: AbortSignal,
 ): Promise<DiscoveredServer | null> {
+  // Defense-in-depth: reject any non-private or loopback address before
+  // issuing a network request, even if the caller bypasses scanSubnet's guards.
+  if (!isPrivateIpv4(ip)) return null;
+  // Always use the canonicalized decimal form in the URL so that an input like
+  // "010.0.0.1" (which Number() reads as 10 but WHATWG URL parses as octal 8)
+  // cannot slip through as a non-private address after the guard passes.
+  const canonicalIp = ip.split('.').map(Number).join('.');
   try {
-    const res = await fetch(`http://${ip}:${DISCOVERY_PORT}/healthz`, { signal });
+    const res = await fetch(`http://${canonicalIp}:${DISCOVERY_PORT}/healthz`, { signal });
     if (!res.ok) return null;
     const body = await res.json() as Record<string, unknown>;
     if (body?.agent !== 'synthetic-agent' || body?.status !== 'ok') return null;

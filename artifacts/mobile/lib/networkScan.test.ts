@@ -22,7 +22,7 @@ vi.mock('expo-network', () => ({
   NetworkStateType: { WIFI: 'WIFI' },
 }));
 
-import { isPrivateIpv4 } from './networkScan';
+import { isPrivateIpv4, probeHost } from './networkScan';
 
 // ---------------------------------------------------------------------------
 // 1. RFC 1918 addresses — should be accepted
@@ -126,5 +126,48 @@ describe('isPrivateIpv4 — boundary values', () => {
 
   it('rejects 172.32.0.0 (one above 172.16–31 range)', () => {
     expect(isPrivateIpv4('172.32.0.0')).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 6. isPrivateIpv4 — leading-zero / non-canonical decimal bypass prevention
+// ---------------------------------------------------------------------------
+
+describe('isPrivateIpv4 — non-canonical decimal forms rejected', () => {
+  it.each([
+    ['010.0.0.1',     'leading-zero first octet (octal 8 in URL parsers)'],
+    ['0172.16.0.1',   'leading-zero that looks like 172 but resolves to 122'],
+    ['192.0168.1.1',  'leading-zero second octet'],
+    ['192.168.01.1',  'leading-zero third octet'],
+    ['192.168.1.01',  'leading-zero fourth octet'],
+    ['0x0a.0.0.1',   'hex first octet'],
+    [' 10.0.0.1',    'leading whitespace'],
+    ['10.0.0.1 ',    'trailing whitespace'],
+  ])('rejects %s (%s)', (ip) => {
+    expect(isPrivateIpv4(ip)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 7. probeHost — defense-in-depth guard (non-private and loopback)
+// ---------------------------------------------------------------------------
+
+describe('probeHost — rejects non-private IPs without fetching', () => {
+  it('returns null for a loopback address without issuing a fetch', async () => {
+    const fetchSpy = vi.spyOn(global, 'fetch');
+    const ctrl = new AbortController();
+    const result = await probeHost('127.0.0.1', ctrl.signal);
+    expect(result).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it('returns null for a public IP without issuing a fetch', async () => {
+    const fetchSpy = vi.spyOn(global, 'fetch');
+    const ctrl = new AbortController();
+    const result = await probeHost('8.8.8.8', ctrl.signal);
+    expect(result).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
   });
 });
