@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "Synthetic Solutions Web Admin"
+description = "A full-featured browser-based admin panel for remotely managing Ubuntu servers. Provides a Monaco code editor for remote file editing, an xterm.js terminal with sudo access, live system metrics, log streaming, application deployment management, Docker container control, and server discovery — so neither the operator nor their users ever need to SSH into a machine directly."
+version = "1.0.0"
+id = "artifacts/web-admin"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/", "/api/ws/terminal", "/api/ws" ]
+localPort = 20595
+
+[services.development]
+run = "pnpm --filter @workspace/web-admin run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/web-admin", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/web-admin/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "20595"
+BASE_PATH = "/"
