@@ -9,7 +9,7 @@
  *  5. isPrivateIpv4 — edge-case boundary values
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // networkScan.ts imports react-native (Flow syntax) and expo-network.
 // Neither can be parsed in the Node/vitest environment, so we stub them out
@@ -23,7 +23,8 @@ vi.mock('expo-network', () => ({
 }));
 
 import * as ExpoNetwork from 'expo-network';
-import { isPrivateIpv4, probeHost, getLocalIp } from './networkScan';
+import * as NetworkScan from './networkScan';
+import { isPrivateIpv4, probeHost, getLocalIp, scanSubnet } from './networkScan';
 
 // ---------------------------------------------------------------------------
 // 1. RFC 1918 addresses — should be accepted
@@ -289,5 +290,105 @@ describe('mDNS spoofed public IP — probeHost guard holds end-to-end', () => {
     expect(discovered).toHaveLength(0);
 
     fetchSpy.mockRestore();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 10. scanSubnet — own-IP exclusion and target-count across all RFC 1918 classes
+//
+// scanSubnet skips the device's own IP when building the probe target list,
+// so the list must always have exactly 253 entries (254 host addresses in a
+// /24 minus the device itself) regardless of which RFC 1918 class the device
+// is on.
+//
+// Strategy:
+//  - Mock getIpAddressAsync (expo-network) so getLocalIp() returns a known IP.
+//  - Mock global.fetch to reject immediately (so probeHost returns null without
+//    real network I/O) and capture every URL it is called with.
+//  - Extract the host IP from each captured URL and assert:
+//      • the device's own IP is never in the list
+//      • the list has exactly 253 entries
+//
+// This approach intercepts at the fetch boundary, which is the only call
+// probeHost makes, so it works correctly even though scanSubnet calls
+// probeHost as a module-internal function (not via the exported binding).
+// ---------------------------------------------------------------------------
+
+/** Extract the host IP from a URL like http://192.168.1.2:7778/healthz */
+function ipFromUrl(url: string): string {
+  return new URL(url).hostname;
+}
+
+describe('scanSubnet — own-IP exclusion and target count', () => {
+  const mockGetIpAddress = ExpoNetwork.getIpAddressAsync as ReturnType<typeof vi.fn>;
+  let fetchSpy: ReturnType<typeof vi.spyOn>;
+  let fetchedIps: string[];
+
+  beforeEach(() => {
+    fetchedIps = [];
+    // Abort-signal errors propagate as exceptions so probeHost catches and
+    // returns null — identical to a real timeout.  Capture the URL first.
+    fetchSpy = vi.spyOn(global, 'fetch').mockImplementation(
+      async (input: RequestInfo | URL) => {
+        fetchedIps.push(ipFromUrl(String(input)));
+        throw new DOMException('Aborted', 'AbortError');
+      },
+    );
+  });
+
+  afterEach(() => {
+    fetchSpy.mockRestore();
+  });
+
+  it.each([
+    ['10.0.0.50',      '10.x (class A) — middle of subnet'],
+    ['10.255.255.1',   '10.x (class A) — high second and third octet'],
+    ['172.16.0.100',   '172.16.x (class B start) — typical address'],
+    ['172.31.5.200',   '172.31.x (class B end) — typical address'],
+    ['192.168.0.1',    '192.168.x (class C) — first host address'],
+    ['192.168.1.254',  '192.168.x (class C) — last host address'],
+    ['192.168.100.42', '192.168.x (class C) — mid-range address'],
+  ])(
+    'excludes own IP %s (%s) and probes exactly 253 targets',
+    async (deviceIp) => {
+      mockGetIpAddress.mockResolvedValue(deviceIp);
+
+      const cancelRef = { cancelled: false };
+      await scanSubnet(() => {}, () => {}, cancelRef);
+
+      // The device's own IP must never appear in the probed list.
+      expect(fetchedIps).not.toContain(deviceIp);
+
+      // Exactly 253 targets: .1–.254 (254 addresses) minus the device itself.
+      expect(fetchedIps).toHaveLength(253);
+    },
+  );
+
+  it('probes .1–.254 with the device IP removed (spot-check boundary addresses)', async () => {
+    // Use 192.168.1.1 as the device IP so .1 is absent but .2–.254 are present.
+    mockGetIpAddress.mockResolvedValue('192.168.1.1');
+
+    const cancelRef = { cancelled: false };
+    await scanSubnet(() => {}, () => {}, cancelRef);
+
+    // Own IP absent.
+    expect(fetchedIps).not.toContain('192.168.1.1');
+
+    // Boundary addresses that must be present.
+    expect(fetchedIps).toContain('192.168.1.2');
+    expect(fetchedIps).toContain('192.168.1.254');
+
+    // Total must still be 253.
+    expect(fetchedIps).toHaveLength(253);
+  });
+
+  it('returns an empty array and issues no fetches when getLocalIp returns null', async () => {
+    mockGetIpAddress.mockResolvedValue(null);
+
+    const cancelRef = { cancelled: false };
+    const result = await scanSubnet(() => {}, () => {}, cancelRef);
+
+    expect(result).toHaveLength(0);
+    expect(fetchedIps).toHaveLength(0);
   });
 });
