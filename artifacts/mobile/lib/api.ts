@@ -959,6 +959,9 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({ role, content }),
       }),
+
+    delete: (id: number) =>
+      request<void>(`/api/conversations/${id}`, { method: 'DELETE' }),
   },
 
   logs: {

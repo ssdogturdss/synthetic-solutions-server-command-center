@@ -249,9 +249,38 @@ export default function AssistantScreen() {
   // ─── New conversation ─────────────────────────────────────────────────────
 
   const startNewConversation = useCallback(() => {
-    setMessages([WELCOME_MSG]);
-    setConversationId(null);
-  }, []);
+    if (conversationId !== null) {
+      Alert.alert(
+        'New Conversation',
+        'Would you like to delete the current conversation and its history, or just start a new one?',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Keep History',
+            onPress: () => {
+              setMessages([WELCOME_MSG]);
+              setConversationId(null);
+            },
+          },
+          {
+            text: 'Delete History',
+            style: 'destructive',
+            onPress: () => {
+              const idToDelete = conversationId;
+              setMessages([WELCOME_MSG]);
+              setConversationId(null);
+              api.conversations.delete(idToDelete).catch(() => {
+                // Non-critical — history already cleared from view
+              });
+            },
+          },
+        ],
+      );
+    } else {
+      setMessages([WELCOME_MSG]);
+      setConversationId(null);
+    }
+  }, [conversationId]);
 
   // ─── Render ───────────────────────────────────────────────────────────────
 

@@ -107,6 +107,35 @@ router.get(
   },
 );
 
+// DELETE /api/conversations/:id — delete a conversation and all its messages (ownership enforced)
+router.delete(
+  "/conversations/:id",
+  requireAuth,
+  async (req, res): Promise<void> => {
+    const user = (req as AuthenticatedRequest).user;
+    const id = parseInt(param(req.params.id), 10);
+    if (isNaN(id)) {
+      res.status(400).json({ error: "Invalid conversation id" });
+      return;
+    }
+
+    const [conv] = await db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(and(eq(conversations.id, id), eq(conversations.userId, user.sub)))
+      .limit(1);
+
+    if (!conv) {
+      res.status(404).json({ error: "Conversation not found" });
+      return;
+    }
+
+    // Messages are cascade-deleted by the DB schema
+    await db.delete(conversations).where(eq(conversations.id, id));
+    res.status(204).end();
+  },
+);
+
 // POST /api/conversations/:id/messages — append a message (ownership enforced)
 router.post(
   "/conversations/:id/messages",
