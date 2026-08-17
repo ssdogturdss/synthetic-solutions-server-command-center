@@ -22,6 +22,7 @@ import { api, Server } from '@/lib/api';
 import { scanSubnet, isWifiConnected, type DiscoveredServer } from '@/lib/networkScan';
 import { startMdnsDiscovery } from '@/lib/mdnsDiscovery';
 import { mergeDiscoveredServers, upsertMdnsServer } from '@/lib/discoveryMerge';
+import { resolvePrefilledName } from '@/lib/enrollHelpers';
 
 type Step = 'form' | 'creating' | 'code' | 'waiting' | 'success';
 
@@ -160,7 +161,7 @@ export default function EnrollScreen() {
     // management metadata) — only sets the field when it is still empty so we
     // never clobber something the user has already typed.
     if (server.displayName) {
-      setName((prev) => prev.trim() === '' ? server.displayName! : prev);
+      setName((prev) => resolvePrefilledName(prev, server.displayName));
     }
     Haptics.selectionAsync().catch(() => {});
     // Note: when management metadata is absent we do NOT pre-fill host/port —
