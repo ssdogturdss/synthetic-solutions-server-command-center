@@ -35,7 +35,18 @@ export default function GitHubScreen() {
   const [showDeploy, setShowDeploy] = useState<GitHubRepo | null>(null);
   const [selectedBranch, setSelectedBranch] = useState('');
   const [selectedServer, setSelectedServer] = useState<Server | null>(null);
+  const [selectedDeploymentType, setSelectedDeploymentType] = useState<string>('docker');
+  const [internalPort, setInternalPort] = useState('3000');
   const topPad = Platform.OS === 'web' ? 67 : insets.top;
+
+  const DEPLOYMENT_TYPES = [
+    { value: 'docker', label: 'Docker' },
+    { value: 'nodejs', label: 'Node.js' },
+    { value: 'python', label: 'Python' },
+    { value: 'static', label: 'Static' },
+    { value: 'nextjs', label: 'Next.js' },
+    { value: 'react', label: 'React' },
+  ];
 
   const statusQuery = useQuery({
     queryKey: ['github-status'],
@@ -83,7 +94,7 @@ export default function GitHubScreen() {
   });
 
   const deployMutation = useMutation({
-    mutationFn: async ({ repo, branch, server }: { repo: GitHubRepo; branch: string; server: Server }) => {
+    mutationFn: async ({ repo, branch, server, deploymentType, port }: { repo: GitHubRepo; branch: string; server: Server; deploymentType: string; port: number }) => {
       return api.applications.create(server.id, {
         name: repo.name,
         source: {
@@ -91,7 +102,8 @@ export default function GitHubScreen() {
           repo: repo.fullName,
           branch,
         },
-        deploymentType: 'docker',
+        deploymentType: deploymentType as 'docker' | 'nodejs' | 'python' | 'static' | 'nextjs' | 'react',
+        internalPort: port,
       });
     },
     onSuccess: (result, variables) => {
@@ -207,6 +219,8 @@ export default function GitHubScreen() {
                   setShowDeploy(repo);
                   setSelectedBranch(repo.defaultBranch);
                   setSelectedServer(activeServer ?? serversQuery.data?.[0] ?? null);
+                  setSelectedDeploymentType('docker');
+                  setInternalPort('3000');
                 }}
               />
             ))}
@@ -293,6 +307,40 @@ export default function GitHubScreen() {
             </View>
 
             <View style={styles.field}>
+              <Text style={[styles.fieldLabel, { color: colors.mutedForeground }]}>Deployment Type</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                <View style={styles.branchRow}>
+                  {DEPLOYMENT_TYPES.map((dt) => (
+                    <TouchableOpacity
+                      key={dt.value}
+                      style={[
+                        styles.branchBtn,
+                        { borderColor: selectedDeploymentType === dt.value ? colors.primary : colors.border },
+                        selectedDeploymentType === dt.value && { backgroundColor: `${colors.primary}15` },
+                      ]}
+                      onPress={() => setSelectedDeploymentType(dt.value)}
+                    >
+                      <Text style={[styles.branchText, { color: selectedDeploymentType === dt.value ? colors.primary : colors.foreground }]}>{dt.label}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </ScrollView>
+            </View>
+
+            <View style={styles.field}>
+              <Text style={[styles.fieldLabel, { color: colors.mutedForeground }]}>Internal Port</Text>
+              <TextInput
+                style={[styles.fieldInput, { backgroundColor: colors.background, borderColor: colors.border, color: colors.foreground }]}
+                placeholder="3000"
+                placeholderTextColor={colors.mutedForeground}
+                value={internalPort}
+                onChangeText={setInternalPort}
+                keyboardType="number-pad"
+                maxLength={5}
+              />
+            </View>
+
+            <View style={styles.field}>
               <Text style={[styles.fieldLabel, { color: colors.mutedForeground }]}>Target Server</Text>
               {serversQuery.isLoading ? (
                 <ActivityIndicator size="small" color={colors.primary} />
@@ -325,7 +373,7 @@ export default function GitHubScreen() {
 
             <TouchableOpacity
               style={[styles.deployBtn, { backgroundColor: colors.primary, opacity: (!selectedServer || deployMutation.isPending) ? 0.5 : 1 }]}
-              onPress={() => showDeploy && selectedServer && deployMutation.mutate({ repo: showDeploy, branch: selectedBranch, server: selectedServer })}
+              onPress={() => showDeploy && selectedServer && deployMutation.mutate({ repo: showDeploy, branch: selectedBranch, server: selectedServer, deploymentType: selectedDeploymentType, port: parseInt(internalPort, 10) || 3000 })}
               disabled={!selectedServer || deployMutation.isPending}
             >
               {deployMutation.isPending ? (
