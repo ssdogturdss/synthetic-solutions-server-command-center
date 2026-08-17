@@ -39,6 +39,12 @@ config.resolver.blockList = [
   // Blocking the entire dist/node/ subtree prevents the bundler crash on web.
   /node_modules\/\.pnpm\/vite@.*\/node_modules\/vite\/dist\/node\/.*/,
   /node_modules\/vite\/dist\/node\/.*/,
+  // vitest is a Node.js-only test runner. Expo Router's require.context picks up
+  // *.test.ts files from app/ and pulls in vitest → vite/module-runner, crashing
+  // the web bundle. Block vitest and all test files inside app/ from bundling.
+  /node_modules\/\.pnpm\/vitest.*/,
+  /node_modules\/vitest\/.*/,
+  /artifacts\/mobile\/app\/.*\.test\.(ts|tsx|js|jsx)$/,
 ];
 
 module.exports = config;
