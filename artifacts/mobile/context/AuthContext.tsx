@@ -146,6 +146,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             // Wrong saved password — don't clear; let user fix in Settings
           }
         }
+        // Step 4: server-managed auto-login (ADMIN_AUTO_LOGIN=true)
+        try {
+          const res = await api.auth.autoLogin();
+          await saveTokens(res.accessToken, res.refreshToken);
+          if (!cancelled) setUser(res.user);
+          return; // ✅ server-managed login
+        } catch {
+          // Server has auto-login disabled (403) or unreachable — stay unauthenticated
+        }
+
         // No valid session — stay unauthenticated; Settings will prompt
       } catch {
         // Ignore all errors; app opens in unauthenticated state
