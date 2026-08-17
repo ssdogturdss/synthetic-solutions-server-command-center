@@ -22,7 +22,7 @@ import { api, Server } from '@/lib/api';
 import { scanSubnet, isWifiConnected, type DiscoveredServer } from '@/lib/networkScan';
 import { startMdnsDiscovery } from '@/lib/mdnsDiscovery';
 import { mergeDiscoveredServers, upsertMdnsServer, removeMdnsServer } from '@/lib/discoveryMerge';
-import { resolvePrefilledName } from '@/lib/enrollHelpers';
+import { resolvePrefilledName, resolvePrefilledEndpoint, SCAN_RESET_STATE } from '@/lib/enrollHelpers';
 
 type Step = 'form' | 'creating' | 'code' | 'waiting' | 'success';
 
@@ -124,6 +124,11 @@ export default function EnrollScreen() {
       },
     );
 
+    // Reset discovery state only — form fields (host/port/scheme/name) are
+    // intentionally NOT reset here so that values the user selected from a
+    // card or typed manually survive the rescan cycle.  The pure model of
+    // this contract lives in applyRescan / SCAN_RESET_STATE (enrollHelpers.ts)
+    // and is regression-tested in enroll.rescan.test.ts.
     setDiscovered([]);
     setScanProgress({ checked: 0, total: 254 });
     setScanState('scanning');
@@ -166,11 +171,18 @@ export default function EnrollScreen() {
   const handleSelectServer = useCallback((server: DiscoveredServer) => {
     if (server.management) {
       // Management metadata present — pre-fill with the reachable endpoint.
-      // scheme, host, and port all come from the agent's advertised config so
-      // the cloud API server can route to it through NGINX/TLS.
-      setScheme(server.management.scheme === 'http' ? 'http' : 'https');
-      setHost(server.management.host);
-      setPort(String(server.management.port));
+      // resolvePrefilledEndpoint always returns the advertised value regardless
+      // of what the user has typed — management metadata is authoritative for
+      // the routable endpoint (host/port/scheme).  This is intentionally
+      // different from the name guard (resolvePrefilledName), which never
+      // overwrites user-typed content.  See enrollHelpers.ts for the full
+      // design rationale.
+      const mgmt = server.management;
+      setScheme((prev) =>
+        resolvePrefilledEndpoint(prev, mgmt.scheme === 'http' ? 'http' : 'https') as 'http' | 'https',
+      );
+      setHost((prev) => resolvePrefilledEndpoint(prev, mgmt.host));
+      setPort((prev) => resolvePrefilledEndpoint(prev, String(mgmt.port)));
     }
     // Pre-fill the name from the mDNS advertisement when available so the
     // user doesn't have to type it.  Applies to all servers (with or without
