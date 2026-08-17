@@ -268,27 +268,25 @@ export interface Application {
   serverId: number;
   name: string;
   domain?: string | null;
-  status: AppStatus;
-  deploymentType: string;
-  source?: Record<string, unknown> | null;
-  containerName?: string | null;
-  internalPort?: number | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface Application {
-  id: number;
-  serverId: number;
-  name: string;
-  domain?: string | null;
   status: 'DEPLOYING' | 'RUNNING' | 'STOPPED' | 'FAILED' | 'BUILDING';
   deploymentType: string;
   source?: Record<string, unknown> | null;
   containerName?: string | null;
   internalPort?: number | null;
+  webhookSecret?: string | null;
+  autoDeploy?: boolean;
+  deployBranch?: string;
+  lastWebhookAt?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface WebhookInfo {
+  webhookUrl: string;
+  secret: string;
+  autoDeploy: boolean;
+  deployBranch: string;
+  lastWebhookAt?: string | null;
 }
 
 export interface Deployment {
@@ -298,6 +296,8 @@ export interface Deployment {
   status: 'QUEUED' | 'CLONING' | 'BUILDING' | 'STARTING' | 'CONFIGURING' | 'HEALTH_CHECK' | 'SUCCESS' | 'FAILED' | 'ROLLED_BACK';
   source?: Record<string, unknown> | null;
   commitSha?: string | null;
+  commitMessage?: string | null;
+  triggerSource?: 'manual' | 'github-push';
   log?: string | null;
   triggeredBy?: number | null;
   startedAt?: string | null;
@@ -646,6 +646,16 @@ export const api = {
       request<Deployment[]>(`/api/servers/${serverId}/applications/${appId}/deployments`),
     delete: (serverId: number, id: number) =>
       request<void>(`/api/servers/${serverId}/applications/${id}`, { method: 'DELETE' }),
+    getWebhook: (serverId: number, id: number) =>
+      request<WebhookInfo>(`/api/servers/${serverId}/applications/${id}/webhook`),
+    updateWebhook: (serverId: number, id: number, body: { autoDeploy?: boolean; deployBranch?: string }) =>
+      request<{ ok: boolean }>(`/api/servers/${serverId}/applications/${id}/webhook`, {
+        method: 'PATCH', body: JSON.stringify(body),
+      }),
+    regenerateWebhookSecret: (serverId: number, id: number) =>
+      request<{ ok: boolean; secret: string }>(`/api/servers/${serverId}/applications/${id}/webhook/regenerate`, {
+        method: 'POST', body: JSON.stringify({}),
+      }),
   },
 
   domains: {

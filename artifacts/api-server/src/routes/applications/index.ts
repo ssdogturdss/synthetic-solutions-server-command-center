@@ -15,10 +15,15 @@ import { Router, type IRouter } from "express";
 import { db, applicationsTable, deploymentsTable, backgroundJobsTable } from "@workspace/db";
 import { eq, and, desc } from "drizzle-orm";
 import { z } from "zod";
+import crypto from "crypto";
 import { requireAuth, requireRole, type AuthenticatedRequest } from "../../middlewares/auth";
 import { logAuditEvent } from "../../lib/audit";
 import { getOwnedServer, fetchAgent, sendAgentError } from "../../lib/agent-proxy";
 import type { Request, Response } from "express";
+
+function generateWebhookSecret(): string {
+  return crypto.randomBytes(32).toString("hex");
+}
 
 const router: IRouter = Router();
 
@@ -113,6 +118,9 @@ router.post("/servers/:serverId/applications", requireAuth, requireRole("OWNER",
     // internalPort starts as the container port; overwritten to hostPort after first deploy
     internalPort: containerPort,
     status: "DEPLOYING",
+    webhookSecret: generateWebhookSecret(),
+    autoDeploy: false,
+    deployBranch: parsed.data.source.branch ?? "main",
   }).returning();
 
   const [deployment] = await db.insert(deploymentsTable).values({
@@ -273,6 +281,106 @@ router.post("/servers/:serverId/applications/:id/:action", requireAuth, requireR
   } catch (err) {
     sendAgentError(res, err);
   }
+});
+
+// ── GET /api/servers/:serverId/applications/:id/webhook ──────────────────────
+// Returns the webhook URL + secret for GitHub integration. The secret is only
+// shown here — it is never included in the applications list/get responses.
+
+router.get("/servers/:serverId/applications/:id/webhook", requireAuth, async (req: Request, res: Response): Promise<void> => {
+  const user = (req as AuthenticatedRequest).user;
+  const serverId = sid(req);
+  const id = eid(req);
+  if (isNaN(serverId) || isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+
+  try { await getOwnedServer(serverId, user.sub); } catch (err) { sendAgentError(res, err); return; }
+
+  const [app] = await db.select({
+    id: applicationsTable.id,
+    webhookSecret: applicationsTable.webhookSecret,
+    autoDeploy: applicationsTable.autoDeploy,
+    deployBranch: applicationsTable.deployBranch,
+    lastWebhookAt: applicationsTable.lastWebhookAt,
+  }).from(applicationsTable)
+    .where(and(eq(applicationsTable.id, id), eq(applicationsTable.serverId, serverId)))
+    .limit(1);
+
+  if (!app) { res.status(404).json({ error: "Application not found" }); return; }
+
+  // Generate a secret if one doesn't exist yet (backwards compat)
+  let secret = app.webhookSecret;
+  if (!secret) {
+    secret = generateWebhookSecret();
+    await db.update(applicationsTable).set({ webhookSecret: secret }).where(eq(applicationsTable.id, id));
+  }
+
+  const host = req.headers.host ?? process.env.REPLIT_DEV_DOMAIN ?? "localhost";
+  const protocol = req.headers["x-forwarded-proto"] ?? "https";
+  const webhookUrl = `${String(protocol)}://${host}/api/webhooks/github/${id}`;
+
+  res.json({
+    webhookUrl,
+    secret,
+    autoDeploy: app.autoDeploy,
+    deployBranch: app.deployBranch ?? "main",
+    lastWebhookAt: app.lastWebhookAt,
+  });
+});
+
+// ── PATCH /api/servers/:serverId/applications/:id/webhook ─────────────────────
+// Toggle auto-deploy on/off, or change the deploy branch.
+
+const WebhookSettingsSchema = z.object({
+  autoDeploy: z.boolean().optional(),
+  deployBranch: z.string().min(1).max(255).optional(),
+});
+
+router.patch("/servers/:serverId/applications/:id/webhook", requireAuth, requireRole("OWNER", "ADMIN", "OPERATOR"), async (req: Request, res: Response): Promise<void> => {
+  const user = (req as AuthenticatedRequest).user;
+  const serverId = sid(req);
+  const id = eid(req);
+  if (isNaN(serverId) || isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+
+  try { await getOwnedServer(serverId, user.sub); } catch (err) { sendAgentError(res, err); return; }
+
+  const parsed = WebhookSettingsSchema.safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: parsed.error.message }); return; }
+
+  const [app] = await db.select({ id: applicationsTable.id })
+    .from(applicationsTable)
+    .where(and(eq(applicationsTable.id, id), eq(applicationsTable.serverId, serverId)))
+    .limit(1);
+  if (!app) { res.status(404).json({ error: "Application not found" }); return; }
+
+  await db.update(applicationsTable)
+    .set({ ...parsed.data })
+    .where(eq(applicationsTable.id, id));
+
+  res.json({ ok: true });
+});
+
+// ── POST /api/servers/:serverId/applications/:id/webhook/regenerate ───────────
+// Regenerates the webhook secret (invalidates the old one immediately).
+
+router.post("/servers/:serverId/applications/:id/webhook/regenerate", requireAuth, requireRole("OWNER", "ADMIN"), async (req: Request, res: Response): Promise<void> => {
+  const user = (req as AuthenticatedRequest).user;
+  const serverId = sid(req);
+  const id = eid(req);
+  if (isNaN(serverId) || isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+
+  try { await getOwnedServer(serverId, user.sub); } catch (err) { sendAgentError(res, err); return; }
+
+  const [app] = await db.select({ id: applicationsTable.id })
+    .from(applicationsTable)
+    .where(and(eq(applicationsTable.id, id), eq(applicationsTable.serverId, serverId)))
+    .limit(1);
+  if (!app) { res.status(404).json({ error: "Application not found" }); return; }
+
+  const newSecret = generateWebhookSecret();
+  await db.update(applicationsTable).set({ webhookSecret: newSecret }).where(eq(applicationsTable.id, id));
+  await logAuditEvent({ userId: user.sub, serverId, action: "application.webhook.regenerate", targetType: "application", targetId: String(id), req });
+
+  res.json({ ok: true, secret: newSecret });
 });
 
 // ── DELETE /api/servers/:serverId/applications/:id ────────────────────────────

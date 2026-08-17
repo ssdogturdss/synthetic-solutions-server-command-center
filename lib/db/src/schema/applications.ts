@@ -6,6 +6,7 @@ import {
   integer,
   jsonb,
   pgEnum,
+  boolean,
 } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
@@ -38,6 +39,10 @@ export const applicationsTable = pgTable("applications", {
   source: jsonb("source").$type<Record<string, unknown>>(),
   containerName: text("container_name"),
   internalPort: integer("internal_port"),
+  webhookSecret: text("webhook_secret"), // HMAC-SHA256 secret for GitHub push webhooks
+  autoDeploy: boolean("auto_deploy").notNull().default(false),
+  deployBranch: text("deploy_branch").notNull().default("main"),
+  lastWebhookAt: timestamp("last_webhook_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),

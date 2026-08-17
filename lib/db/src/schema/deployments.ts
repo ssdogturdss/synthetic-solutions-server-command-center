@@ -29,6 +29,8 @@ export const deploymentsTable = pgTable("deployments", {
   status: deploymentStatusEnum("status").notNull().default("QUEUED"),
   source: jsonb("source").$type<Record<string, unknown>>(),
   commitSha: text("commit_sha"),
+  commitMessage: text("commit_message"),
+  triggerSource: text("trigger_source").notNull().default("manual"), // manual | github-push
   log: text("log"),
   triggeredBy: integer("triggered_by"),
   startedAt: timestamp("started_at", { withTimezone: true }),

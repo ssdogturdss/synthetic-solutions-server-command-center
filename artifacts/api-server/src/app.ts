@@ -64,6 +64,17 @@ app.use(
   }),
 );
 
+// Raw body capture for GitHub webhook HMAC verification.
+// Must run BEFORE express.json() so the buffer is still intact.
+app.use("/api/webhooks/github", express.raw({ type: "application/json", limit: "1mb" }), (req: express.Request & { rawBody?: Buffer }, _res, next) => {
+  // Attach raw buffer for signature verification; then parse JSON for route handlers
+  req.rawBody = req.body as Buffer;
+  if (Buffer.isBuffer(req.body)) {
+    try { req.body = JSON.parse(req.body.toString("utf8")); } catch { /* leave as buffer */ }
+  }
+  next();
+});
+
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true }));
 
