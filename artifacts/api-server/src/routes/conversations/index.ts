@@ -11,11 +11,16 @@ function param(p: string | string[]): string {
 }
 
 // GET /api/conversations/recent — returns the caller's most recent conversation with messages
+// Optional query param: ?limit=N (default 20, max 20) — caps how many messages are returned
 router.get(
   "/conversations/recent",
   requireAuth,
   async (req, res): Promise<void> => {
     const user = (req as AuthenticatedRequest).user;
+
+    const LimitSchema = z.coerce.number().int().min(1).max(20).default(20);
+    const limitResult = LimitSchema.safeParse(req.query["limit"]);
+    const msgLimit = limitResult.success ? limitResult.data : 20;
 
     const [conv] = await db
       .select()
@@ -29,13 +34,18 @@ router.get(
       return;
     }
 
-    const msgs = await db
+    // Fetch the most recent `msgLimit` messages by selecting in descending order
+    // then reversing so the client receives them in chronological order.
+    const recentMsgs = await db
       .select()
       .from(messages)
       .where(eq(messages.conversationId, conv.id))
-      .orderBy(messages.createdAt);
+      .orderBy(desc(messages.createdAt))
+      .limit(msgLimit);
 
-    res.json({ ...conv, messages: msgs });
+    recentMsgs.reverse();
+
+    res.json({ ...conv, messages: recentMsgs });
   },
 );
 

@@ -106,14 +106,19 @@ export default function AssistantScreen() {
 
   // ─── Helpers ──────────────────────────────────────────────────────────────
 
-  /** History array sent to the AI for context continuity */
+  /** Max turns of history sent to the AI — matches the server-side max(20) validation */
+  const MAX_HISTORY_TURNS = 20;
+
+  /** History array sent to the AI for context continuity, capped at MAX_HISTORY_TURNS */
   const buildHistory = useCallback((): Array<{ role: 'user' | 'assistant'; content: string }> => {
-    return messages
+    const all = messages
       .filter((m) => m.role === 'user' || m.role === 'assistant' || m.role === 'plan')
       .map((m) => ({
         role: (m.role === 'plan' ? 'assistant' : m.role) as 'user' | 'assistant',
         content: m.role === 'plan' ? (m.plan?.summary ?? m.content) : m.content,
       }));
+    // Keep only the most recent N turns so we never exceed the server-side limit
+    return all.slice(-MAX_HISTORY_TURNS);
   }, [messages]);
 
   /**
