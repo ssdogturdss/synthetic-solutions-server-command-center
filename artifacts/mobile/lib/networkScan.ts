@@ -71,11 +71,21 @@ export interface DiscoveredServer {
   displayName?: string;
 }
 
-/** True if the string is an RFC 1918 private IPv4 address. */
-function isPrivateIpv4(ip: string): boolean {
+/**
+ * True if the string is an RFC 1918 private IPv4 address.
+ *
+ * Explicitly rejects:
+ *   - Non-IPv4 strings (IPv6, hostnames, …)
+ *   - 127.x.x.x loopback range (RFC 5735) — scanning loopback addresses is
+ *     both pointless and potentially dangerous if the device itself runs the
+ *     agent on a non-standard port.
+ */
+export function isPrivateIpv4(ip: string): boolean {
   const parts = ip.split('.').map(Number);
   if (parts.length !== 4 || parts.some((n) => isNaN(n) || n < 0 || n > 255)) return false;
   const [a, b] = parts;
+  // Explicitly reject loopback (127.0.0.0/8) — not a routable private range.
+  if (a === 127) return false;
   return (
     a === 10 ||
     (a === 172 && b >= 16 && b <= 31) ||
@@ -112,7 +122,8 @@ export async function getLocalIp(): Promise<string | null> {
   if (Platform.OS === 'web') return null;
   try {
     const ip = await Network.getIpAddressAsync();
-    if (!ip || ip === '0.0.0.0' || ip === '127.0.0.1') return null;
+    // Reject unset, unrouted, and the full 127.x.x.x loopback range (not just .1).
+    if (!ip || ip === '0.0.0.0' || ip.startsWith('127.')) return null;
     if (!isPrivateIpv4(ip)) return null; // reject public/cellular addresses
     return ip;
   } catch {
