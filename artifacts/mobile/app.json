@@ -29,7 +29,15 @@
       ],
       "expo-font",
       "expo-web-browser",
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/icon.png",
+          "color": "#22C55E",
+          "sounds": []
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

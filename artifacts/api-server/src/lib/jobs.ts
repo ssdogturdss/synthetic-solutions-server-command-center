@@ -91,6 +91,11 @@ export function startJobWorker(): { close: () => void } {
     void recoverQueuedJobs();
   }, 15_000);
 
+  // Offline server checker: every 2 minutes
+  const offlineInterval = setInterval(() => {
+    void checkOfflineServers();
+  }, 2 * 60 * 1000);
+
   // Also run once at startup (give the server 2 s to initialise first)
   const startup = setTimeout(() => void recoverQueuedJobs(), 2_000);
 
@@ -100,6 +105,7 @@ export function startJobWorker(): { close: () => void } {
     close() {
       clearTimeout(staleRecovery);
       clearInterval(interval);
+      clearInterval(offlineInterval);
       clearTimeout(startup);
       logger.info("PG job worker stopped");
     },
@@ -240,6 +246,9 @@ async function runJob(type: JobType, data: JobPayload): Promise<void> {
     broadcaster?.broadcast("job_completed", { dbJobId });
     logger.info({ dbJobId }, "Job completed");
 
+    // Push notification: deploy or backup success
+    void fireJobPush(type, data, dbJobId, "success");
+
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     await db
@@ -250,8 +259,72 @@ async function runJob(type: JobType, data: JobPayload): Promise<void> {
     broadcaster?.broadcast("job_failed", { dbJobId, error: msg });
     logger.error({ dbJobId, err }, "Job failed");
 
+    // Push notification: deploy or backup failure
+    void fireJobPush(type, data, dbJobId, "failure");
+
   } finally {
     inFlight.delete(dbJobId);
+  }
+}
+
+// ── Push notification helpers ──────────────────────────────────────────────────
+
+async function getServerOwner(serverId: number): Promise<number | null> {
+  try {
+    const { serversTable } = await import("@workspace/db");
+    const rows = await db.select({ ownerId: serversTable.ownerId }).from(serversTable).where(eq(serversTable.id, serverId)).limit(1);
+    return rows[0]?.ownerId ?? null;
+  } catch { return null; }
+}
+
+async function fireJobPush(type: JobType, data: JobPayload, dbJobId: number, outcome: "success" | "failure"): Promise<void> {
+  if (type !== "app_deploy" && type !== "backup_run") return;
+  const ownerId = await getServerOwner(data.serverId);
+  if (!ownerId) return;
+  const { sendPush } = await import("./push");
+  const label = type === "app_deploy" ? "Deploy" : "Backup";
+  const alertType = type === "app_deploy"
+    ? (outcome === "success" ? "alertDeploySuccess" : "alertDeployFail")
+    : (outcome === "success" ? "alertBackupSuccess" : "alertBackupFail");
+  await sendPush(ownerId, alertType, {
+    title: outcome === "success" ? `${label} succeeded ✅` : `${label} failed ❌`,
+    body: outcome === "success"
+      ? `Your ${label.toLowerCase()} completed successfully.`
+      : `Your ${label.toLowerCase()} failed — tap to see details.`,
+    data: { screen: "jobs", dbJobId },
+  }, data.serverId);
+}
+
+// ── Server offline checker (runs in job worker polling loop) ───────────────────
+
+async function checkOfflineServers(): Promise<void> {
+  try {
+    const { serversTable } = await import("@workspace/db");
+    const { sendPush } = await import("./push");
+    const cutoff = new Date(Date.now() - 3 * 60 * 1000); // 3 minutes
+    const stale = await db
+      .select({ id: serversTable.id, ownerId: serversTable.ownerId, name: serversTable.name })
+      .from(serversTable)
+      .where(and(eq(serversTable.status, "ONLINE")));
+
+    for (const s of stale) {
+      // We check lastSeenAt separately to avoid a complex where clause
+      const [full] = await db.select({ lastSeenAt: serversTable.lastSeenAt })
+        .from(serversTable).where(eq(serversTable.id, s.id)).limit(1);
+      if (!full?.lastSeenAt || full.lastSeenAt > cutoff) continue;
+
+      // Mark offline
+      await db.update(serversTable).set({ status: "OFFLINE" }).where(eq(serversTable.id, s.id));
+      logger.warn({ serverId: s.id, name: s.name }, "Server went offline — notifying owner");
+
+      await sendPush(s.ownerId, "alertServerDown", {
+        title: "Server offline ⚠️",
+        body: `${s.name} stopped responding. Tap to check status.`,
+        data: { screen: "server", serverId: s.id },
+      }, s.id);
+    }
+  } catch (err) {
+    logger.error({ err }, "Error in offline server check");
   }
 }
 

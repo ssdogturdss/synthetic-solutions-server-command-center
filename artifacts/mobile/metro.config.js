@@ -33,6 +33,8 @@ config.resolver.blockList = [
   // pnpm install temp dirs (created and deleted during package operations)
   /\.local\/share\/pnpm\/_tmp_.*/,
   /node_modules\/\.pnpm\/_tmp_.*/,
+  // Package-specific tmp dirs created during install (e.g. expo-application_tmp_NNN)
+  /node_modules\/\.pnpm\/.*_tmp_\d+.*/,
 ];
 
 module.exports = config;

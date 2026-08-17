@@ -818,6 +818,50 @@ export const api = {
       }),
   },
 
+  pushTokens: {
+    register: (token: string, deviceId?: string) =>
+      request<{ ok: boolean }>('/api/push-tokens', {
+        method: 'POST',
+        body: JSON.stringify({ token, deviceId }),
+      }),
+    unregister: (token: string) =>
+      request<{ ok: boolean }>(`/api/push-tokens/${encodeURIComponent(token)}`, {
+        method: 'DELETE',
+      }),
+    getPrefs: () =>
+      request<{
+        registered: boolean;
+        alertServerDown: boolean;
+        alertHighCpu: boolean;
+        alertHighDisk: boolean;
+        alertHighMemory: boolean;
+        alertDeploySuccess: boolean;
+        alertDeployFail: boolean;
+        alertBackupSuccess: boolean;
+        alertBackupFail: boolean;
+        quietHoursEnabled: boolean;
+        quietHoursStart: number;
+        quietHoursEnd: number;
+      }>('/api/push-tokens/prefs'),
+    updatePrefs: (prefs: {
+      alertServerDown?: boolean;
+      alertHighCpu?: boolean;
+      alertHighDisk?: boolean;
+      alertHighMemory?: boolean;
+      alertDeploySuccess?: boolean;
+      alertDeployFail?: boolean;
+      alertBackupSuccess?: boolean;
+      alertBackupFail?: boolean;
+      quietHoursEnabled?: boolean;
+      quietHoursStart?: number;
+      quietHoursEnd?: number;
+    }) =>
+      request<{ ok: boolean }>('/api/push-tokens/prefs/all', {
+        method: 'PATCH',
+        body: JSON.stringify(prefs),
+      }),
+  },
+
   conversations: {
     recent: () =>
       request<ConversationWithMessages | null>('/api/conversations/recent'),

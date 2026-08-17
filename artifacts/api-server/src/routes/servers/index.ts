@@ -287,7 +287,7 @@ router.post("/servers/:id/metrics", async (req, res): Promise<void> => {
 
   const hash = crypto.createHash("sha256").update(agentToken).digest("hex");
   const [server] = await db
-    .select({ id: serversTable.id })
+    .select({ id: serversTable.id, ownerId: serversTable.ownerId, name: serversTable.name })
     .from(serversTable)
     .where(and(eq(serversTable.id, id), eq(serversTable.agentTokenHash!, hash)))
     .limit(1);
@@ -303,13 +303,50 @@ router.post("/servers/:id/metrics", async (req, res): Promise<void> => {
     broadcaster.broadcast("metrics", { ...parsed.data, serverId: id, timestamp: Date.now() }, id);
   }
 
-  // Update server lastSeenAt
+  // Update server lastSeenAt + status
   await db
     .update(serversTable)
-    .set({ lastSeenAt: new Date() })
+    .set({ lastSeenAt: new Date(), status: "ONLINE" })
     .where(eq(serversTable.id, id));
+
+  // Fire threshold push alerts (fire-and-forget)
+  void fireMetricAlerts(server.ownerId, id, server.name, parsed.data);
 
   res.json({ ok: true });
 });
+
+// ── Metric threshold alert helper ─────────────────────────────────────────────
+
+async function fireMetricAlerts(
+  ownerId: number,
+  serverId: number,
+  serverName: string,
+  metrics: { cpu: number; ram: number; disk: number },
+): Promise<void> {
+  try {
+    const { sendPush } = await import("../../lib/push");
+    if (metrics.cpu > 85) {
+      await sendPush(ownerId, "alertHighCpu", {
+        title: "High CPU usage ⚠️",
+        body: `${serverName}: CPU at ${Math.round(metrics.cpu)}% — tap to investigate.`,
+        data: { screen: "server", serverId },
+      }, serverId);
+    }
+    if (metrics.disk > 85) {
+      await sendPush(ownerId, "alertHighDisk", {
+        title: "Disk almost full ⚠️",
+        body: `${serverName}: Disk at ${Math.round(metrics.disk)}% — clear space soon.`,
+        data: { screen: "server", serverId },
+      }, serverId);
+    }
+    if (metrics.ram > 90) {
+      await sendPush(ownerId, "alertHighMemory", {
+        title: "Low memory ⚠️",
+        body: `${serverName}: RAM at ${Math.round(metrics.ram)}% — check running processes.`,
+        data: { screen: "server", serverId },
+      }, serverId);
+    }
+  } catch { /* non-blocking */ }
+}
 
 export default router;

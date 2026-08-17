@@ -16,6 +16,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { ServerProvider } from '@/context/ServerContext';
 import { setApiBaseUrl } from '@/lib/api';
+import { useNotifications } from '@/hooks/useNotifications';
 
 // Set API base URL immediately at module level
 const domain = process.env.EXPO_PUBLIC_DOMAIN;
@@ -56,10 +57,17 @@ function AuthRedirect() {
   return null;
 }
 
+function NotificationSetup() {
+  const { isAuthenticated } = useAuth();
+  useNotifications(isAuthenticated);
+  return null;
+}
+
 function RootLayoutNav() {
   return (
     <>
       <AuthRedirect />
+      <NotificationSetup />
       <Stack screenOptions={{ headerBackTitle: 'Back', headerShown: false }}>
         <Stack.Screen name="(auth)" options={{ headerShown: false }} />
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />

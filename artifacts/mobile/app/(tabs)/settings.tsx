@@ -5,13 +5,14 @@ import {
   Platform,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { Feather } from '@expo/vector-icons';
 import { useColors } from '@/hooks/useColors';
@@ -49,6 +50,22 @@ export default function SettingsScreen() {
     queryFn: () => api.credentials.list(),
     enabled: isAuthenticated,
   });
+
+  const notifPrefsQuery = useQuery({
+    queryKey: ['notif-prefs'],
+    queryFn: () => api.pushTokens.getPrefs(),
+    enabled: isAuthenticated,
+  });
+
+  const notifPrefsMutation = useMutation({
+    mutationFn: api.pushTokens.updatePrefs,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notif-prefs'] }),
+  });
+
+  const togglePref = async (key: string, value: boolean) => {
+    await Haptics.selectionAsync();
+    notifPrefsMutation.mutate({ [key]: value });
+  };
 
   const handleSaveCredentials = async () => {
     if (!credsEmail.trim() || !credsPassword.trim()) {
@@ -243,6 +260,67 @@ export default function SettingsScreen() {
           )}
         </View>
 
+        {/* ── Notifications ── */}
+        {isAuthenticated && (
+          <>
+            <SectionLabel label="Notifications" colors={colors} />
+            <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              {notifPrefsQuery.isLoading ? (
+                <ActivityIndicator color={colors.primary} />
+              ) : !notifPrefsQuery.data?.registered ? (
+                <View style={styles.emptyRow}>
+                  <Feather name="bell-off" size={18} color={colors.mutedForeground} />
+                  <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
+                    Open the app on your phone to enable push alerts
+                  </Text>
+                </View>
+              ) : (
+                <>
+                  <NotifToggle
+                    label="Server offline" icon="wifi-off" iconColor={colors.red}
+                    value={notifPrefsQuery.data.alertServerDown}
+                    onToggle={v => togglePref('alertServerDown', v)} colors={colors} />
+                  <View style={[styles.divider, { backgroundColor: colors.border }]} />
+                  <NotifToggle
+                    label="High CPU (> 85%)" icon="cpu" iconColor={colors.amber}
+                    value={notifPrefsQuery.data.alertHighCpu}
+                    onToggle={v => togglePref('alertHighCpu', v)} colors={colors} />
+                  <View style={[styles.divider, { backgroundColor: colors.border }]} />
+                  <NotifToggle
+                    label="Disk almost full (> 85%)" icon="hard-drive" iconColor={colors.amber}
+                    value={notifPrefsQuery.data.alertHighDisk}
+                    onToggle={v => togglePref('alertHighDisk', v)} colors={colors} />
+                  <View style={[styles.divider, { backgroundColor: colors.border }]} />
+                  <NotifToggle
+                    label="Low memory (> 90%)" icon="zap" iconColor={colors.amber}
+                    value={notifPrefsQuery.data.alertHighMemory}
+                    onToggle={v => togglePref('alertHighMemory', v)} colors={colors} />
+                  <View style={[styles.divider, { backgroundColor: colors.border }]} />
+                  <NotifToggle
+                    label="Deploy success" icon="check-circle" iconColor={colors.primary}
+                    value={notifPrefsQuery.data.alertDeploySuccess}
+                    onToggle={v => togglePref('alertDeploySuccess', v)} colors={colors} />
+                  <View style={[styles.divider, { backgroundColor: colors.border }]} />
+                  <NotifToggle
+                    label="Deploy failure" icon="x-circle" iconColor={colors.red}
+                    value={notifPrefsQuery.data.alertDeployFail}
+                    onToggle={v => togglePref('alertDeployFail', v)} colors={colors} />
+                  <View style={[styles.divider, { backgroundColor: colors.border }]} />
+                  <NotifToggle
+                    label="Backup success" icon="archive" iconColor={colors.blue}
+                    value={notifPrefsQuery.data.alertBackupSuccess}
+                    onToggle={v => togglePref('alertBackupSuccess', v)} colors={colors} />
+                  <View style={[styles.divider, { backgroundColor: colors.border }]} />
+                  <NotifToggle
+                    label="Backup failure" icon="alert-triangle" iconColor={colors.red}
+                    value={notifPrefsQuery.data.alertBackupFail}
+                    onToggle={v => togglePref('alertBackupFail', v)} colors={colors} last />
+                </>
+              )}
+            </View>
+          </>
+        )}
+
         {/* ── Backups ── */}
         {activeServer ? (
           <>
@@ -339,6 +417,34 @@ function BackupItem({ backup, colors, last }: { backup: Backup; colors: ReturnTy
   );
 }
 
+function NotifToggle({
+  label, icon, iconColor, value, onToggle, colors, last,
+}: {
+  label: string;
+  icon: string;
+  iconColor: string;
+  value: boolean;
+  onToggle: (v: boolean) => void;
+  colors: ReturnType<typeof useColors>;
+  last?: boolean;
+}) {
+  return (
+    <View style={[styles.notifRow, last && { paddingBottom: 0 }]}>
+      <View style={[styles.rowIcon, { backgroundColor: `${iconColor}15`, borderColor: `${iconColor}30` }]}>
+        <Feather name={icon as never} size={14} color={iconColor} />
+      </View>
+      <Text style={[styles.notifLabel, { color: colors.foreground }]}>{label}</Text>
+      <Switch
+        value={value}
+        onValueChange={onToggle}
+        trackColor={{ false: colors.border, true: `${colors.primary}60` }}
+        thumbColor={value ? colors.primary : colors.mutedForeground}
+        ios_backgroundColor={colors.border}
+      />
+    </View>
+  );
+}
+
 function CredentialItem({ credential, colors, last, onDelete }: { credential: Credential; colors: ReturnType<typeof useColors>; last?: boolean; onDelete: () => void }) {
   return (
     <View style={[styles.listRow, !last && { borderBottomWidth: 1, borderBottomColor: colors.border }]}>
@@ -403,4 +509,8 @@ const styles = StyleSheet.create({
   infoRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 8 },
   infoLabel: { fontFamily: 'Inter_400Regular', fontSize: 13 },
   infoValue: { fontFamily: 'Inter_500Medium', fontSize: 13 },
+
+  // Notifications
+  notifRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 4 },
+  notifLabel: { flex: 1, fontFamily: 'Inter_400Regular', fontSize: 14 },
 });
