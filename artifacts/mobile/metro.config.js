@@ -42,6 +42,13 @@ config.resolver.blockList = [
   // vitest is a Node.js-only test runner. Expo Router's require.context picks up
   // *.test.ts files from app/ and pulls in vitest → vite/module-runner, crashing
   // the web bundle. Block vitest and all test files inside app/ from bundling.
+  //
+  // ⚠️  WARNING: Do NOT place test files (*.test.ts / *.test.tsx) inside
+  // artifacts/mobile/app/. Expo Router scans that directory and bundles every
+  // file it finds. Test files import vitest which is Node.js-only and crashes
+  // the Metro web bundler. Put all tests in artifacts/mobile/__tests__/ or
+  // artifacts/mobile/lib/ instead. The blockList below is a safety net, not a
+  // licence to put tests in app/.
   /node_modules\/\.pnpm\/vitest.*/,
   /node_modules\/vitest\/.*/,
   /artifacts\/mobile\/app\/.*\.test\.(ts|tsx|js|jsx)$/,
