@@ -1,0 +1,96 @@
+version: "3.9"
+
+# ── Synthetic Solutions — Docker Compose (development) ────────────────────────
+# Starts PostgreSQL, Redis, and the API server together.
+# Copy .env.example to .env and fill in SESSION_SECRET and ENCRYPTION_KEY
+# before running.
+#
+# Start:  docker compose up
+# Stop:   docker compose down
+# Reset:  docker compose down -v   (destroys database volume)
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: synthetic
+      POSTGRES_USER: synthetic
+      POSTGRES_PASSWORD: synthetic_dev_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U synthetic -d synthetic"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      PORT: 8080
+      NODE_ENV: production
+      DATABASE_URL: postgres://synthetic:synthetic_dev_password@postgres:5432/synthetic
+      REDIS_URL: redis://redis:6379
+      # Required — set these in your .env file or as environment overrides:
+      SESSION_SECRET: ${SESSION_SECRET}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      ADMIN_AUTO_LOGIN: ${ADMIN_AUTO_LOGIN:-false}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      # Optional AI integration:
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # Run database migrations (exits after completion)
+  # Usage: docker compose run --rm migrate
+  migrate:
+    image: node:20-alpine
+    working_dir: /app
+    command: >
+      sh -c "
+        corepack enable &&
+        corepack prepare pnpm@9 --activate &&
+        pnpm --filter @workspace/db run migrate
+      "
+    volumes:
+      - .:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://synthetic:synthetic_dev_password@postgres:5432/synthetic
+    profiles:
+      - migrate
+
+volumes:
+  postgres_data:

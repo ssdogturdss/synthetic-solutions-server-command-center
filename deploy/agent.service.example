@@ -1,0 +1,32 @@
+# ── Synthetic Agent — systemd unit example ───────────────────────────────────
+#
+# Install:
+#   sudo cp deploy/agent.service.example /etc/systemd/system/synthetic-agent.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now synthetic-agent
+#
+# View logs:
+#   journalctl -u synthetic-agent -f
+# ─────────────────────────────────────────────────────────────────────────────
+
+[Unit]
+Description=Synthetic Solutions Server Agent
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+WorkingDirectory=/opt/synthetic-solutions/apps/server-agent
+ExecStart=/usr/bin/node --enable-source-maps dist/index.mjs
+Restart=on-failure
+RestartSec=5
+
+# Load environment from file — set real values here (never commit this file)
+EnvironmentFile=/etc/synthetic-agent/env
+
+# Hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

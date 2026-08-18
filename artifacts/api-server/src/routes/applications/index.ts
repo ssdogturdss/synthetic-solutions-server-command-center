@@ -431,7 +431,7 @@ router.get("/servers/:serverId/applications/:id/webhook", requireAuth, async (re
     await db.update(applicationsTable).set({ webhookSecret: secret }).where(eq(applicationsTable.id, id));
   }
 
-  const host = req.headers.host ?? process.env.REPLIT_DEV_DOMAIN ?? "localhost";
+  const host = req.headers.host ?? process.env.PUBLIC_URL ?? "localhost";
   const protocol = req.headers["x-forwarded-proto"] ?? "https";
   const webhookUrl = `${String(protocol)}://${host}/api/webhooks/github/${id}`;
 
