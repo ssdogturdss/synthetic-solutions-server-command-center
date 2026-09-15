@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import * as SecureStore from 'expo-secure-store';
+import * as SecureStore from '@/lib/secureStorage';
 
 export interface ServerMetrics {
   serverId: number;

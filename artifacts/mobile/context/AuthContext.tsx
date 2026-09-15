@@ -25,8 +25,8 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import * as SecureStore from 'expo-secure-store';
 import { api, User, setApiTokenGetter, setApiTokenRefresher, ApiError } from '@/lib/api';
+import * as SecureStore from '@/lib/secureStorage';
 
 const ACCESS_KEY  = 'ss_access_token';
 const REFRESH_KEY = 'ss_refresh_token';
