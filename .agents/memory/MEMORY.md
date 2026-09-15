@@ -1,3 +1,4 @@
 - [Metro Vite blockList](metro-vite-blocklist.md) — two regex entries in metro.config.js that must never be removed; their absence hard-crashes Expo web bundling
 - [Zod v4 codegen shim](zod-v4-shim.md) — orval 8.x generates zod v4 syntax; patch script rewrites import after codegen
 - [Tech stack decisions](tech-stack.md) — Express (not Fastify), Drizzle (not Prisma), apps/server-agent standalone package
+- [Expo SecureStore web compatibility](expo-secure-store-web.md) — use a web-safe storage adapter; SecureStore's native module is unavailable in browser previews
